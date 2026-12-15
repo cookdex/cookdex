@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     time::Duration,
 };
@@ -134,25 +134,7 @@ fn migrate_nutrition(db: &Connection, path: &Path) -> Result<(), String> {
     // selected conflicts and deletions, before writing the live version fence.
     let mut verification = open(Path::new(":memory:"))?;
     crate::sync_store::phone_backup::restore(&mut verification, &bytes)?;
-    if snapshot(db)?.book != snapshot(&verification)?.book
-        || crate::sync_store::export(db)?.events != crate::sync_store::export(&verification)?.events
-        || crate::sync_store::conflicts(db)? != crate::sync_store::conflicts(&verification)?
-    {
-        return Err("Pre-migration backup verification failed; data was not changed.".into());
-    }
-    let heads = |db: &Connection| -> Result<Vec<(String, String)>, String> {
-        let mut query = db
-            .prepare("SELECT recipe_id,revision_id FROM heads ORDER BY recipe_id")
-            .map_err(err)?;
-        query
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(err)?
-            .collect::<rusqlite::Result<_>>()
-            .map_err(err)
-    };
-    if heads(db)? != heads(&verification)? {
-        return Err("Pre-migration selections did not verify.".into());
-    }
+    verify_migration_backup(db, &verification)?;
     if path != Path::new(":memory:") {
         let parent = path
             .parent()
@@ -174,6 +156,55 @@ fn migrate_nutrition(db: &Connection, path: &Path) -> Result<(), String> {
         }
     }
     db.execute_batch("PRAGMA user_version=3;").map_err(err)
+}
+
+fn verify_migration_backup(db: &Connection, restored: &Connection) -> Result<(), String> {
+    const FAILED: &str = "Pre-migration backup verification failed; data was not changed.";
+    let heads = |db: &Connection| -> Result<BTreeMap<String, String>, String> {
+        let mut query = db
+            .prepare("SELECT recipe_id,revision_id FROM heads")
+            .map_err(err)?;
+        query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    };
+    let selected = heads(db)?;
+    if selected != heads(restored)? {
+        return Err("Pre-migration selections did not verify.".into());
+    }
+    let events = crate::sync_store::export(db)?.events;
+    if events != crate::sync_store::export(restored)?.events
+        || crate::sync_store::conflicts(db)? != crate::sync_store::conflicts(restored)?
+    {
+        return Err(FAILED.into());
+    }
+
+    // Layout 2 appends local deletes in action order. Recover previous save
+    // can also create a deletion revision without adding it to the local list.
+    // The archive reconstructs every selected delete in recipe ID order.
+    let mut deletions = BTreeMap::new();
+    for event in events {
+        if event.kind == "delete" && selected.get(&event.recipe_id) == Some(&event.id) {
+            let row = json!({"id":event.recipe_id, "deletedAt":event.deleted_at});
+            deletions.insert(event.recipe_id, row);
+        }
+    }
+    let mut expected = snapshot(db)?.book;
+    let mut seen = HashSet::new();
+    for row in &expected.deleted_recipes {
+        let id = row["id"].as_str().ok_or(FAILED)?;
+        if !seen.insert(id) || deletions.get(id) != Some(row) {
+            return Err(FAILED.into());
+        }
+    }
+    // Only the in-memory comparison changes. Check the full restored list.
+    expected.deleted_recipes = deletions.into_values().collect();
+    if expected != snapshot(restored)?.book {
+        return Err(FAILED.into());
+    }
+    Ok(())
 }
 
 fn err(e: impl std::fmt::Display) -> String {
