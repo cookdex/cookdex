@@ -70,9 +70,17 @@ class AddRecipeChoices extends StatelessWidget {
 }
 
 class _RecipeActionChoices extends StatelessWidget {
-  const _RecipeActionChoices({required this.recipe, required this.store});
+  const _RecipeActionChoices({
+    required this.recipe,
+    required this.store,
+    this.addTimer = false,
+    this.sousChef = false,
+    this.chatOpen = false,
+  });
   final RecipeSummary recipe;
   final RecipeStore store;
+  final bool addTimer;
+  final bool sousChef, chatOpen;
 
   Future<void> _favorite(BuildContext context) async {
     HapticFeedback.selectionClick();
@@ -151,6 +159,42 @@ class _RecipeActionChoices extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
+              if (sousChef) ...[
+                ListTile(
+                  leading: const SousChefIcon(),
+                  title: const Text('Ask Sous Chef'),
+                  trailing: chatOpen
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Symbols.circle,
+                              fill: 1,
+                              size: 6,
+                              color: colors.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Chat open',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        )
+                      : null,
+                  onTap: () => choose('sousChef'),
+                ),
+                Divider(height: 1, indent: 56, color: colors.outlineVariant),
+              ],
+              if (addTimer) ...[
+                ListTile(
+                  leading: Icon(Symbols.timer, color: colors.onSurfaceVariant),
+                  title: const Text('Add a timer'),
+                  onTap: () => choose('timer'),
+                ),
+                Divider(height: 1, indent: 56, color: colors.outlineVariant),
+              ],
               ListTile(
                 leading: Icon(
                   Symbols.check_box,

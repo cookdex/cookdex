@@ -3,6 +3,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Owner-approved Android 12/12L compatibility; API 33+ uses USE_EXACT_ALARM. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Bounded alarm audio/vibration only; no service or wake lock for countdowns. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- QR image streaming never records sound. CameraX also supports video. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
@@ -19,6 +28,14 @@
         android:name="${applicationName}"
         android:icon="${appIcon}"
         android:roundIcon="${appRoundIcon}">
+        <receiver android:name=".TimerActionReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service android:name=".TimerRingingService" android:exported="false"
+            android:stopWithTask="false" android:foregroundServiceType="systemExempted" />
         <!-- The scanner's unused gallery dependency opts into a Play download.
              cookdex uses its own system document picker for photo imports. -->
         <service android:name="com.google.android.gms.metadata.ModuleDependencies"

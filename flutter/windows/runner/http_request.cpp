@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
+#include <algorithm>
 
 namespace {
 struct Internet {
@@ -21,12 +22,16 @@ struct Completion {
   DWORD count = 0;
   bool closed = false;
   static void CALLBACK Notify(HINTERNET, DWORD_PTR context, DWORD status,
-                              void*, DWORD length) {
+                              void* info, DWORD length) {
     if (!context) return;
     auto& state = *reinterpret_cast<Completion*>(context);
     std::lock_guard guard(state.mutex);
     if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) state.closed = true;
-    else { state.event = status; state.count = length; }
+    else {
+      state.event = status;
+      state.count = status == WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE && info
+          ? *static_cast<DWORD*>(info) : length;
+    }
     state.wake.notify_all();
   }
 };
@@ -41,6 +46,7 @@ class AsyncRequest {
         WinHttpSetStatusCallback(handle, Completion::Notify,
           WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE | WINHTTP_CALLBACK_FLAG_HEADERS_AVAILABLE |
           WINHTTP_CALLBACK_FLAG_READ_COMPLETE | WINHTTP_CALLBACK_FLAG_REQUEST_ERROR |
+          WINHTTP_CALLBACK_FLAG_DATA_AVAILABLE |
           WINHTTP_CALLBACK_FLAG_HANDLES, 0) == WINHTTP_INVALID_STATUS_CALLBACK) {
       WinHttpCloseHandle(handle);
       throw std::runtime_error("Could not configure secure request.");
@@ -77,7 +83,9 @@ HttpReply HttpRequest(const wchar_t* host, unsigned short port, bool secure,
                       const wchar_t* path, const std::wstring& headers,
                       const std::vector<uint8_t>& body,
                       const std::function<bool()>& cancelled,
-                      std::chrono::milliseconds deadline) {
+                      std::chrono::milliseconds deadline,
+                      const std::function<void(unsigned)>& on_headers,
+                      const std::function<void(const char*, size_t)>& on_data) {
   const auto end = std::chrono::steady_clock::now() + deadline;
   if (cancelled()) throw std::runtime_error("Request cancelled.");
   Internet session(WinHttpOpen(kAppName, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -112,15 +120,27 @@ HttpReply HttpRequest(const wchar_t* host, unsigned short port, bool secure,
     throw std::runtime_error("Google's response has an invalid length.");
   if (has_size && expected_size > 2 * 1024 * 1024)
     throw std::runtime_error("Google's reply exceeds 2 MiB.");
+  if (on_headers) on_headers(status);
   std::string response;
   for (;;) {
-    if (!WinHttpReadData(request.handle, buffer, sizeof(buffer), nullptr))
+    DWORD wanted = sizeof(buffer);
+    if (on_data) {
+      // An oversized WinHttpReadData can wait for its whole requested buffer.
+      // Read only bytes already available so streamed text reaches Dart now.
+      if (!WinHttpQueryDataAvailable(request.handle, nullptr))
+        throw std::runtime_error("Google's response was interrupted.");
+      wanted = request.Wait(WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE, cancelled, end);
+      if (!wanted) break;
+      wanted = std::min<DWORD>(wanted, sizeof(buffer));
+    }
+    if (!WinHttpReadData(request.handle, buffer, wanted, nullptr))
       throw std::runtime_error("Google's response was interrupted.");
     const auto count = request.Wait(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, cancelled, end);
     if (!count) break;
     if (response.size() + count > 2 * 1024 * 1024)
       throw std::runtime_error("Google's reply exceeds 2 MiB.");
     response.append(buffer, count);
+    if (on_data) on_data(buffer, count);
   }
   if (has_size && expected_size != response.size())
     throw std::runtime_error("Google's response was interrupted.");

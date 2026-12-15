@@ -46,6 +46,124 @@ pub struct RecipeFields {
     pub notes: String,
     pub ingredients: Vec<Ingredient>,
     pub steps: Vec<String>,
+    pub nutrition: Option<Nutrition>,
+}
+/// Detail/editor data only. Library summaries deliberately omit nutrition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nutrition {
+    pub version: u32,
+    pub source: String,
+    pub basis: String,
+    pub servings: Option<String>,
+    pub kcal: Option<u64>,
+    pub protein_g: Option<u64>,
+    pub carbs_g: Option<u64>,
+    pub fat_g: Option<u64>,
+    pub fiber_g: Option<u64>,
+    pub sodium_mg: Option<u64>,
+    pub portion_label: Option<String>,
+    pub input_digest: String,
+    pub model: Option<String>,
+    pub thinking: Option<String>,
+    pub estimated_at: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct NutritionPresentation {
+    pub source: String,
+    pub source_label: String,
+    pub stale_reason: String,
+    pub has_per_serving: bool,
+    pub has_whole_recipe: bool,
+    pub per_serving: Vec<String>,
+    pub whole_recipe: Vec<String>,
+    pub per_serving_inputs: Vec<String>,
+    pub whole_recipe_inputs: Vec<String>,
+    pub servings: Option<String>,
+    pub scaled_servings: Option<String>,
+    pub portion_label: Option<String>,
+    pub summary: String,
+    pub kcal: Option<String>,
+    pub input_digest: String,
+}
+pub fn nutrition_presentation(
+    nutrition: Nutrition,
+    ingredients: Vec<Ingredient>,
+    makes: String,
+    scale_half_steps: u8,
+) -> Result<NutritionPresentation, ServiceError> {
+    let _ = makes; // The saved confirmed basis is authoritative for presentation.
+    let nutrition = nutrition.try_into()?;
+    let ingredients = ingredients
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect::<Result<Vec<_>, ServiceError>>()?;
+    let p = recipe::nutrition_ui::presentation(&nutrition, &ingredients, scale_half_steps)
+        .map_err(nutrition_error)?;
+    Ok(NutritionPresentation {
+        source: p.source,
+        source_label: p.source_label,
+        stale_reason: p.stale_reason,
+        has_per_serving: p.has_per_serving,
+        has_whole_recipe: p.has_whole_recipe,
+        per_serving: p.per_serving,
+        whole_recipe: p.whole_recipe,
+        per_serving_inputs: p.per_serving_inputs,
+        whole_recipe_inputs: p.whole_recipe_inputs,
+        servings: p.servings,
+        scaled_servings: p.scaled_servings,
+        portion_label: p.portion_label,
+        summary: p.summary,
+        kcal: p.kcal,
+        input_digest: p.input_digest,
+    })
+}
+pub fn apply_nutrition_edit(
+    original: Option<Nutrition>,
+    ingredients: Vec<Ingredient>,
+    makes: String,
+    serving_count: Option<String>,
+    per_serving: bool,
+    values: Vec<Option<String>>,
+    remove: bool,
+    confirm: bool,
+) -> Result<Option<Nutrition>, ServiceError> {
+    let original = original.map(TryInto::try_into).transpose()?;
+    let ingredients = ingredients
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect::<Result<Vec<_>, ServiceError>>()?;
+    recipe::nutrition_ui::apply_edit(recipe::nutrition_ui::Edit {
+        original: original.as_ref(),
+        ingredients: &ingredients,
+        makes: &makes,
+        serving_count: serving_count.as_deref(),
+        per_serving,
+        values: &values,
+        remove,
+        confirm,
+    })
+    .map(|n| n.map(Into::into))
+    .map_err(nutrition_error)
+}
+fn nutrition_error(error: recipe::RuleError) -> ServiceError {
+    ServiceError {
+        code: ErrorCode::Validation,
+        message: error.to_string(),
+    }
+}
+pub fn has_usable_site_nutrition(nutrition: Option<Nutrition>) -> bool {
+    let n: Option<recipe::nutrition::Nutrition> = nutrition.and_then(|n| n.try_into().ok());
+    recipe::nutrition_site::usable(n.as_ref())
+}
+/// Nutrition failure never prevents a readable message from being shared.
+pub fn nutrition_share_line(nutrition: Nutrition, ingredients: Vec<Ingredient>) -> Option<String> {
+    let n: recipe::nutrition::Nutrition = nutrition.try_into().ok()?;
+    let ingredients = ingredients
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect::<Result<Vec<_>, ServiceError>>()
+        .ok()?;
+    n.text_section(&ingredients).ok()
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recipe {
@@ -216,12 +334,38 @@ pub enum ShoppingEdit {
     },
 }
 #[derive(Clone, Debug, PartialEq)]
+#[frb]
 pub struct RestoreReport {
     pub shopping_setup: bool,
     pub added: u32,
     pub updated: u32,
     pub skipped: u32,
     pub conflicts: Vec<String>,
+    #[frb(default = [])]
+    pub preserved_nutrition: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackupNutritionIssue {
+    pub recipe_id: String,
+    pub title: String,
+    pub message: String,
+}
+pub fn backup_nutrition_issues(bytes: Vec<u8>) -> Result<Vec<BackupNutritionIssue>, ServiceError> {
+    let preview = core::backup::read_nutrition_preview(&bytes).map_err(services::Error::from)?;
+    Ok(preview
+        .issues
+        .into_iter()
+        .map(|issue| BackupNutritionIssue {
+            title: preview
+                .recipes
+                .iter()
+                .find(|r| r.id.0 == issue.recipe_id)
+                .map(|r| r.content.title.clone())
+                .unwrap_or_default(),
+            recipe_id: issue.recipe_id,
+            message: issue.message,
+        })
+        .collect())
 }
 #[derive(Clone, Debug, PartialEq)]
 #[frb]
@@ -571,6 +715,23 @@ impl CoreSession {
             )?
             .into())
     }
+    pub fn save_preserving_fields(
+        &self,
+        generation: i64,
+        base: Option<Recipe>,
+        fields: RecipeFields,
+        operation: &Operation,
+    ) -> Result<CollectionSnapshot, ServiceError> {
+        Ok(self
+            .service()?
+            .save_preserving_fields(
+                generation,
+                base.map(TryInto::try_into).transpose()?,
+                fields.try_into()?,
+                &operation.inner,
+            )?
+            .into())
+    }
     pub fn import_one(
         &self,
         generation: i64,
@@ -650,6 +811,9 @@ impl CoreSession {
     pub fn rolling_snapshot_bytes(&self, id: String) -> Result<Vec<u8>, ServiceError> {
         Ok(self.service()?.rolling_snapshot_bytes(&id)?)
     }
+    pub fn rolling_snapshot_restore_bytes(&self, id: String) -> Result<Vec<u8>, ServiceError> {
+        Ok(self.service()?.rolling_snapshot_restore_bytes(&id)?)
+    }
     pub fn backup_report(&self, operation: &Operation) -> Result<RecipeBackup, ServiceError> {
         let report = self.service()?.backup_report(&operation.inner)?;
         Ok(RecipeBackup {
@@ -677,6 +841,20 @@ impl CoreSession {
     ) -> Result<RestorePreview, ServiceError> {
         Ok(RestorePreview {
             inner: self.service()?.preview_restore(&bytes, &operation.inner)?,
+        })
+    }
+    pub fn preview_restore_with_nutrition_choice(
+        &self,
+        bytes: Vec<u8>,
+        without_nutrition: Vec<String>,
+        operation: &Operation,
+    ) -> Result<RestorePreview, ServiceError> {
+        Ok(RestorePreview {
+            inner: self.service()?.preview_restore_with_nutrition_choice(
+                &bytes,
+                &without_nutrition,
+                &operation.inner,
+            )?,
         })
     }
     pub fn restore(
@@ -860,6 +1038,7 @@ pub fn parse_editor_fields(
     amount_inputs: Vec<Option<String>>,
 ) -> Result<RecipeFields, ServiceError> {
     let raw = recipe::RecipeContent {
+        nutrition: fields.nutrition.map(TryInto::try_into).transpose()?,
         title: fields.title,
         description: fields.description,
         servings: fields.servings,
@@ -972,6 +1151,7 @@ mod presentation_tests {
             denominator: 100,
         };
         let fields = RecipeFields {
+            nutrition: None,
             title: "  Cream  ".into(),
             description: String::new(),
             servings: " 2 large pancakes ".into(),
@@ -1075,6 +1255,12 @@ pub fn smart_create_candidate(written: String) -> Result<Candidate, ServiceError
         ai_review: None,
     })
 }
+/// Check canonical fields without changing their text or writing a recipe.
+pub fn validate_recipe_fields(fields: RecipeFields) -> Result<(), ServiceError> {
+    let content: recipe::RecipeContent = fields.try_into()?;
+    content.validate().map_err(services::Error::from)?;
+    Ok(())
+}
 pub fn inspect_page(html: String, url: String) -> Result<ImportCandidates, ServiceError> {
     Ok(recipe::web::inspect_page(&html, &url, &services::now())
         .map_err(services::Error::from)?
@@ -1103,6 +1289,20 @@ pub fn ai_copy_prompt(existing_tags: Vec<String>) -> String {
 mod smart_import_tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn invalid_key_array_and_object_keep_existing_message_without_retry() {
+        let recorded = include_bytes!("../../../test/fixtures/gemini_invalid_key_400.json");
+        let value: serde_json::Value = serde_json::from_slice(recorded).unwrap();
+        for bytes in [recorded.to_vec(), serde_json::to_vec(&value[0]).unwrap()] {
+            let mut t = task();
+            t.model = "gemini-3.5-flash-lite".into();
+            t.request().unwrap();
+            let error = t.accept(400, bytes).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Credentials);
+            assert_eq!(error.message, "Check the Gemini key and model.");
+            assert!(t.request().is_err());
+        }
+    }
     fn task() -> ProviderTask {
         ProviderTask::new(
             ProviderInput {
@@ -1197,7 +1397,7 @@ mod smart_import_tests {
                 .unwrap_err();
             assert!(error.message.contains("Provider unavailable"));
             if [403, 404, 429, 503].contains(&status) {
-                assert!(error.message.contains("recommended model"));
+                assert!(error.message.contains("default model"));
             }
             assert!(t.request().is_err());
         }
@@ -1496,14 +1696,16 @@ impl ProviderTask {
         if !(200..300).contains(&status) {
             state.finished = true;
             let mut error: ServiceError = core::provider::status_error(status, &bytes).into();
-            if let Some(reason) = core::provider::failure_reason(&bytes) {
+            if !(status == 400 && error.code == ErrorCode::Credentials)
+                && let Some(reason) = core::provider::failure_reason(&bytes)
+            {
                 error.message = reason;
             }
             if self.model != "gemini-3.5-flash-lite" && [400, 403, 404, 429, 503].contains(&status)
             {
-                error.message.push_str(
-                    " Try switching back to the recommended model in Smart Import settings.",
-                );
+                error
+                    .message
+                    .push_str(" Try switching back to the default model in Smart Import settings.");
             }
             if state.rewritten {
                 error.message.push_str(

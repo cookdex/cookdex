@@ -1,4 +1,5 @@
 import 'package:cookdex/smart_create_protocol.dart';
+import 'package:cookdex/smart_create_idea_prompt.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Json ideaRow(
@@ -149,7 +150,10 @@ void main() {
     );
     final request = createRequest('ideas', 'test-model', 'low', kitchen.input);
     final instructions = request['system_instruction'] as String;
-    expect(instructions, moodIdeaPrompt);
+    expect(
+      instructions,
+      '$moodIdeaPrompt\n\n$ideaQualityInstruction\n\n$ideaNutritionInstruction',
+    );
     expect(instructions, contains('distinct, varied, real home-cooked dishes'));
     expect(
       instructions,
@@ -185,7 +189,7 @@ void main() {
         kitchen.input,
         problem: 'Invalid title.',
       )['system_instruction'],
-      '$moodIdeaPrompt\nCorrect the previous validation problem: Invalid title.',
+      '$moodIdeaPrompt\nCorrect the previous validation problem: Invalid title.\n\n$ideaQualityInstruction\n\n$ideaNutritionInstruction',
     );
   });
 
@@ -204,7 +208,10 @@ void main() {
           'low',
           kitchen.input,
         );
-        expect(request['system_instruction'], ideaPrompt);
+        expect(
+          request['system_instruction'],
+          '$ideaPrompt\n\n$ideaQualityInstruction\n\n$ideaNutritionInstruction',
+        );
         expect(kitchen.input['maxExtraIngredients'], 4);
         final moodRequest = createRequest('ideas', 'test-model', 'low', {
           ...kitchen.input,
@@ -228,35 +235,55 @@ void main() {
     },
   );
 
-  test('descriptions keep the dish and mood while applying preferences silently', () {
-    final kitchen = CreateKitchen(
-      ingredients: kitchenD.ingredients,
-      staples: kitchenD.staples,
-      avoid: ['peanuts'],
-      otherPreferences: 'avoid egg-heavy dishes',
-      mood: 'A cozy lunch',
-    );
-    const dish = 'The warm filling makes a cozy lunch.';
-    List<CreateIdea> ideas(String pitch) => validateIdeas(
-      {'ideas': [{...ideaRow(wraps.title), 'pitch': pitch}]}, kitchen, [], [],
-    );
-    for (final sentence in [
-      'It is not egg-heavy.',
-      'This recipe avoids egg-heavy dishes.',
-      'This fits your dietary preferences.',
-    ]) {
-      expect(ideas('$dish $sentence').single.pitch, dish);
-      expect(validateRecipe(
-        {...recipeD(), 'description': '$dish $sentence'}, kitchen, wraps,
-      )['description'], dish);
-    }
-    const eggs = 'A little egg binds the filling.';
-    expect(ideas('$dish $eggs').single.pitch, '$dish $eggs');
-    expect(ideas('$dish It is free of peanuts.'), isEmpty);
-    expect(() => validateRecipe(
-      {...recipeD(), 'description': '$dish It is free of peanuts.'}, kitchen, wraps,
-    ), throwsA(isA<AvoidedRecipe>()));
-  });
+  test(
+    'descriptions keep the dish and mood while applying preferences silently',
+    () {
+      final kitchen = CreateKitchen(
+        ingredients: kitchenD.ingredients,
+        staples: kitchenD.staples,
+        avoid: ['peanuts'],
+        otherPreferences: 'avoid egg-heavy dishes',
+        mood: 'A cozy lunch',
+      );
+      const dish = 'The warm filling makes a cozy lunch.';
+      List<CreateIdea> ideas(String pitch) => validateIdeas(
+        {
+          'ideas': [
+            {...ideaRow(wraps.title), 'pitch': pitch},
+          ],
+        },
+        kitchen,
+        [],
+        [],
+      );
+      for (final sentence in [
+        'It is not egg-heavy.',
+        'This recipe avoids egg-heavy dishes.',
+        'This fits your dietary preferences.',
+      ]) {
+        expect(ideas('$dish $sentence').single.pitch, dish);
+        expect(
+          validateRecipe(
+            {...recipeD(), 'description': '$dish $sentence'},
+            kitchen,
+            wraps,
+          )['description'],
+          dish,
+        );
+      }
+      const eggs = 'A little egg binds the filling.';
+      expect(ideas('$dish $eggs').single.pitch, '$dish $eggs');
+      expect(ideas('$dish It is free of peanuts.'), isEmpty);
+      expect(
+        () => validateRecipe(
+          {...recipeD(), 'description': '$dish It is free of peanuts.'},
+          kitchen,
+          wraps,
+        ),
+        throwsA(isA<AvoidedRecipe>()),
+      );
+    },
+  );
 
   test(
     'idea-only metadata is optional, bounded and limited to known chips',
@@ -451,27 +478,24 @@ void main() {
     );
   });
 
-  test(
-    'ingredient discovery caps count only foods beyond the kitchen and its staples',
-    () {
-      final foods = ['carrots', 'noodles', 'lime', 'ginger', 'celery', 'leeks'];
-      for (var cap = 1; cap <= 6; cap++) {
-        final k = CreateKitchen(
-          ingredients: ['rice'],
-          staples: ['oil'],
-          extraIngredients: cap,
-        );
-        final rows = [
-          ideaRow('Rice bowl', missing: ['rice', 'oil', ...foods.take(cap)]),
-          ideaRow('Long list', missing: [...foods.take(cap), 'cabbage']),
-        ];
-        expect(
-          validateIdeas({'ideas': rows}, k, [], []).single.missing,
-          foods.take(cap),
-        );
-      }
-    },
-  );
+  test('ingredient discovery caps count only foods beyond the kitchen and its staples', () {
+    final foods = ['carrots', 'noodles', 'lime', 'ginger', 'celery', 'leeks'];
+    for (var cap = 1; cap <= 6; cap++) {
+      final k = CreateKitchen(
+        ingredients: ['rice'],
+        staples: ['oil'],
+        extraIngredients: cap,
+      );
+      final rows = [
+        ideaRow('Rice bowl', missing: ['rice', 'oil', ...foods.take(cap)]),
+        ideaRow('Long list', missing: [...foods.take(cap), 'cabbage']),
+      ];
+      expect(
+        validateIdeas({'ideas': rows}, k, [], []).single.missing,
+        foods.take(cap),
+      );
+    }
+  });
 
   test(
     'mood-only ideas retain provider order and allow more than ten purchases',
@@ -705,7 +729,10 @@ void main() {
       {},
       {'aiGuessedFields': null, 'aiGuessedSteps': null},
       {'aiGuessedFields': 'servings', 'aiGuessedSteps': 0},
-      {'aiGuessedFields': {'tags': true}, 'aiGuessedSteps': {'0': true}},
+      {
+        'aiGuessedFields': {'tags': true},
+        'aiGuessedSteps': {'0': true},
+      },
       {'aiGuessedFields': true, 'aiGuessedSteps': '0, 1'},
     ]) {
       final dish = recipeD()
@@ -721,40 +748,62 @@ void main() {
     }
   });
 
-  test('mixed guessed markers retain only supported fields and valid indexes', () {
-    final dish = recipeD()
-      ..['aiGuessedFields'] = [
-        'servings', null, 'prepTime', 1, 'cookTime', false, 'totalTime',
-        'tags', '', 'title', 'Servings', ' totalTime ', {'tags': true}, [],
-      ]
-      ..['aiGuessedSteps'] = [0, -1, 2, 3, '1', 1.0, null, false, {}, [], 1];
-    final warnings = <String>[];
-    final checked = validateRecipe(dish, kitchenD, wraps, warnings: warnings);
-    expect(checked['aiGuessedFields'], [
-      'servings', 'prepTime', 'cookTime', 'totalTime', 'tags',
-    ]);
-    expect(checked['aiGuessedSteps'], [0, 2, 1]);
-    expect(checked['ingredients'], dish['ingredients']);
-    expect(checked['steps'], dish['steps']);
-    expect(warnings, isEmpty);
-    expect(dish['aiGuessedSteps'], contains(-1));
-    expect(validateRecipe(dish, kitchenD, wraps), checked);
-  });
+  test(
+    'mixed guessed markers retain only supported fields and valid indexes',
+    () {
+      final dish = recipeD()
+        ..['aiGuessedFields'] = [
+          'servings',
+          null,
+          'prepTime',
+          1,
+          'cookTime',
+          false,
+          'totalTime',
+          'tags',
+          '',
+          'title',
+          'Servings',
+          ' totalTime ',
+          {'tags': true},
+          [],
+        ]
+        ..['aiGuessedSteps'] = [0, -1, 2, 3, '1', 1.0, null, false, {}, [], 1];
+      final warnings = <String>[];
+      final checked = validateRecipe(dish, kitchenD, wraps, warnings: warnings);
+      expect(checked['aiGuessedFields'], [
+        'servings',
+        'prepTime',
+        'cookTime',
+        'totalTime',
+        'tags',
+      ]);
+      expect(checked['aiGuessedSteps'], [0, 2, 1]);
+      expect(checked['ingredients'], dish['ingredients']);
+      expect(checked['steps'], dish['steps']);
+      expect(warnings, isEmpty);
+      expect(dish['aiGuessedSteps'], contains(-1));
+      expect(validateRecipe(dish, kitchenD, wraps), checked);
+    },
+  );
 
-  test('one-based-looking guessed indexes are filtered without renumbering', () {
-    final dish = recipeD()
-      ..['steps'] = [
-        ...recipeD()['steps'] as List,
-        'Serve: Put the warm wraps on plates.',
-      ]
-      ..['aiGuessedSteps'] = [1, 2, 3, 4];
-    final warnings = <String>[];
-    final checked = validateRecipe(dish, kitchenD, wraps, warnings: warnings);
-    expect(checked['aiGuessedSteps'], [1, 2, 3]);
-    expect(checked['steps'], dish['steps']);
-    expect(warnings, isEmpty);
-    expect(validateRecipe(dish, kitchenD, wraps), checked);
-  });
+  test(
+    'one-based-looking guessed indexes are filtered without renumbering',
+    () {
+      final dish = recipeD()
+        ..['steps'] = [
+          ...recipeD()['steps'] as List,
+          'Serve: Put the warm wraps on plates.',
+        ]
+        ..['aiGuessedSteps'] = [1, 2, 3, 4];
+      final warnings = <String>[];
+      final checked = validateRecipe(dish, kitchenD, wraps, warnings: warnings);
+      expect(checked['aiGuessedSteps'], [1, 2, 3]);
+      expect(checked['steps'], dish['steps']);
+      expect(warnings, isEmpty);
+      expect(validateRecipe(dish, kitchenD, wraps), checked);
+    },
+  );
 
   test('discarded guessed markers do not bypass invalid recipe checks', () {
     for (final edit in [
@@ -777,28 +826,31 @@ void main() {
     }
   });
 
-  test('food exclusions still inspect recipe fields with invalid guessed markers', () {
-    final kitchen = CreateKitchen(
-      ingredients: kitchenD.ingredients,
-      staples: kitchenD.staples,
-      avoid: ['peanuts'],
-    );
-    for (final edit in [
-      (Json j) => j['notes'] = 'Serve with peanuts.',
-      (Json j) => (j['steps'] as List).add('Finish: Sprinkle with peanuts.'),
-      (Json j) => (j['ingredients'] as List).add(ingredient('peanuts', '1')),
-    ]) {
-      final dish = recipeD()
-        ..['aiGuessedFields'] = 'servings'
-        ..['aiGuessedSteps'] = [-1, 99, '0'];
-      edit(dish);
-      expect(
-        () => validateRecipe(dish, kitchen, wraps, warnings: []),
-        throwsA(isA<AvoidedRecipe>()),
-        reason: '$dish',
+  test(
+    'food exclusions still inspect recipe fields with invalid guessed markers',
+    () {
+      final kitchen = CreateKitchen(
+        ingredients: kitchenD.ingredients,
+        staples: kitchenD.staples,
+        avoid: ['peanuts'],
       );
-    }
-  });
+      for (final edit in [
+        (Json j) => j['notes'] = 'Serve with peanuts.',
+        (Json j) => (j['steps'] as List).add('Finish: Sprinkle with peanuts.'),
+        (Json j) => (j['ingredients'] as List).add(ingredient('peanuts', '1')),
+      ]) {
+        final dish = recipeD()
+          ..['aiGuessedFields'] = 'servings'
+          ..['aiGuessedSteps'] = [-1, 99, '0'];
+        edit(dish);
+        expect(
+          () => validateRecipe(dish, kitchen, wraps, warnings: []),
+          throwsA(isA<AvoidedRecipe>()),
+          reason: '$dish',
+        );
+      }
+    },
+  );
 
   test('stock quantities are enforced across lines and package units, including optional quantities', () {
     for (final edit in [
@@ -866,26 +918,34 @@ void main() {
     expect(() => validateRecipe(dish, k, idea), throwsFormatException);
   });
 
-  test('cup abbreviations normalize before stock and prose quantity checks', () {
-    final k = CreateKitchen(ingredients: ['1 c. of brown rice'], staples: []);
-    final idea = validateIdeas({
-      'ideas': [ideaRow('Brown rice')],
-    }, k, [], []).single;
-    final dish = recipeD()
-      ..['title'] = idea.title
-      ..['ingredients'] = [
-        ingredient('brown rice', '1/2', 'C.'),
-        ingredient('brown rice', '8', 'tbsp')..['section'] = 'Second pan',
-      ];
-    final rows = validateRecipe(dish, k, idea)['ingredients'] as List;
-    expect(rows.first['unit'], 'cup');
-    expect(rows.first['amount'], '1/2');
-    dish['ingredients'][1]['amount'] = '9';
-    expect(() => validateRecipe(dish, k, idea), throwsFormatException);
-    dish['ingredients'][1]['amount'] = '8';
-    dish['steps'] = ['Simmer: Cook 2 c. of brown rice until tender.'];
-    expect(() => validateRecipe(dish, k, idea), throwsFormatException);
-  });
+  test(
+    'cup abbreviations normalize before stock and prose quantity checks',
+    () {
+      final k = CreateKitchen(ingredients: ['1 c. of brown rice'], staples: []);
+      final idea = validateIdeas(
+        {
+          'ideas': [ideaRow('Brown rice')],
+        },
+        k,
+        [],
+        [],
+      ).single;
+      final dish = recipeD()
+        ..['title'] = idea.title
+        ..['ingredients'] = [
+          ingredient('brown rice', '1/2', 'C.'),
+          ingredient('brown rice', '8', 'tbsp')..['section'] = 'Second pan',
+        ];
+      final rows = validateRecipe(dish, k, idea)['ingredients'] as List;
+      expect(rows.first['unit'], 'cup');
+      expect(rows.first['amount'], '1/2');
+      dish['ingredients'][1]['amount'] = '9';
+      expect(() => validateRecipe(dish, k, idea), throwsFormatException);
+      dish['ingredients'][1]['amount'] = '8';
+      dish['steps'] = ['Simmer: Cook 2 c. of brown rice until tender.'];
+      expect(() => validateRecipe(dish, k, idea), throwsFormatException);
+    },
+  );
 
   test('dry spices have concrete names and their exclusions survive pantry matching', () {
     final k = CreateKitchen(
@@ -893,12 +953,17 @@ void main() {
       staples: ['basic spices'],
       avoid: ['cumin'],
     );
-    final ideas = validateIdeas({
-      'ideas': [
-        ideaRow('Skillet carrots', missing: ['ground cumin']),
-        ideaRow('Roasted carrots', missing: ['smoked paprika']),
-      ],
-    }, k, [], []);
+    final ideas = validateIdeas(
+      {
+        'ideas': [
+          ideaRow('Skillet carrots', missing: ['ground cumin']),
+          ideaRow('Roasted carrots', missing: ['smoked paprika']),
+        ],
+      },
+      k,
+      [],
+      [],
+    );
     expect(ideas.map((i) => i.title), ['Roasted carrots']);
     expect(ideas.single.staples, ['basic spices']);
     expect(ideas.single.missing, isEmpty);
@@ -908,16 +973,25 @@ void main() {
       ..['title'] = ideas.single.title
       ..['ingredients'] = [ingredient('carrots', '2'), spice];
     final checked = validateRecipe(dish, k, ideas.single);
-    expect(checked['ingredients'][1], ingredient('smoked paprika', '1/2', 'tsp'));
+    expect(
+      checked['ingredients'][1],
+      ingredient('smoked paprika', '1/2', 'tsp'),
+    );
     expect(spice['prepNote'], 'smoked paprika');
     for (final note in [
-      'ground cumin', 'fresh parsley', 'to taste', '',
-      'basic spices', 'ground cinnamon and smoked paprika',
+      'ground cumin',
+      'fresh parsley',
+      'to taste',
+      '',
+      'basic spices',
+      'ground cinnamon and smoked paprika',
     ]) {
       spice['prepNote'] = note;
       expect(
         () => validateRecipe(dish, k, ideas.single, warnings: []),
-        note == 'ground cumin' ? throwsA(isA<AvoidedRecipe>()) : throwsFormatException,
+        note == 'ground cumin'
+            ? throwsA(isA<AvoidedRecipe>())
+            : throwsFormatException,
         reason: note,
       );
     }
@@ -929,21 +1003,29 @@ void main() {
 
   test('whole countable foods agree with amounts without changing measured foods or mass nouns', () {
     final names = [
-      ('eggs', '1', '', 'egg'), ('egg', '2', '', 'eggs'),
+      ('eggs', '1', '', 'egg'),
+      ('egg', '2', '', 'eggs'),
       ('large eggs', '1/2', '', 'large egg'),
       ('sweet potato', '1 1/2', '', 'sweet potatoes'),
       ('cherry tomatoes', '1', '', 'cherry tomato'),
       ('garlic cloves', '1', '', 'garlic clove'),
       ('onion', '2', 'medium', 'onions'),
-      ('eggs', '1', 'cup', 'eggs'), ('beans', '1', 'can', 'beans'),
-      ('salmon', '4', '', 'salmon'), ('couscous', '2', '', 'couscous'),
+      ('eggs', '1', 'cup', 'eggs'),
+      ('beans', '1', 'can', 'beans'),
+      ('salmon', '4', '', 'salmon'),
+      ('couscous', '2', '', 'couscous'),
       ('cream of mushroom', '2', '', 'cream of mushroom'),
     ];
     for (final (food, amount, unit, expected) in names) {
       final k = CreateKitchen(ingredients: [food], staples: []);
-      final idea = validateIdeas({
-        'ideas': [ideaRow('Warm skillet')],
-      }, k, [], []).single;
+      final idea = validateIdeas(
+        {
+          'ideas': [ideaRow('Warm skillet')],
+        },
+        k,
+        [],
+        [],
+      ).single;
       final dish = recipeD()
         ..['title'] = idea.title
         ..['ingredients'] = [ingredient(food, amount, unit)];
@@ -955,25 +1037,41 @@ void main() {
     }
   });
 
-  test('whole peppers use vegetable stock while measured pepper uses the staple', () {
-    final kitchen = CreateKitchen(ingredients: ['2 peppers'], staples: ['pepper']);
-    final idea = validateIdeas({
-      'ideas': [ideaRow('Roasted peppers', pantry: ['s1'])],
-    }, kitchen, [], []).single;
-    final dish = recipeD()
-      ..['title'] = idea.title
-      ..['ingredients'] = [
-        ingredient('pepper', '2', 'medium'),
-        ingredient('pepper', '1', 'tsp'),
-      ];
-    final rows = validateRecipe(dish, kitchen, idea)['ingredients'] as List;
-    expect(rows.first['name'], 'peppers');
-    expect(rows.last['name'], 'pepper');
-    dish['ingredients'][0]['amount'] = '1';
-    expect(validateRecipe(dish, kitchen, idea)['ingredients'][0]['name'], 'pepper');
-    dish['ingredients'][0]['amount'] = '3';
-    expect(() => validateRecipe(dish, kitchen, idea), throwsFormatException);
-  });
+  test(
+    'whole peppers use vegetable stock while measured pepper uses the staple',
+    () {
+      final kitchen = CreateKitchen(
+        ingredients: ['2 peppers'],
+        staples: ['pepper'],
+      );
+      final idea = validateIdeas(
+        {
+          'ideas': [
+            ideaRow('Roasted peppers', pantry: ['s1']),
+          ],
+        },
+        kitchen,
+        [],
+        [],
+      ).single;
+      final dish = recipeD()
+        ..['title'] = idea.title
+        ..['ingredients'] = [
+          ingredient('pepper', '2', 'medium'),
+          ingredient('pepper', '1', 'tsp'),
+        ];
+      final rows = validateRecipe(dish, kitchen, idea)['ingredients'] as List;
+      expect(rows.first['name'], 'peppers');
+      expect(rows.last['name'], 'pepper');
+      dish['ingredients'][0]['amount'] = '1';
+      expect(
+        validateRecipe(dish, kitchen, idea)['ingredients'][0]['name'],
+        'pepper',
+      );
+      dish['ingredients'][0]['amount'] = '3';
+      expect(() => validateRecipe(dish, kitchen, idea), throwsFormatException);
+    },
+  );
 
   test('required ingredients, ingredient-only extras, structure and exclusions are checked', () {
     for (final edit in [

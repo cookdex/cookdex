@@ -177,6 +177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Amount dco_decode_amount(dynamic raw);
 
   @protected
+  BackupNutritionIssue dco_decode_backup_nutrition_issue(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -196,6 +199,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DuplicateChoice dco_decode_box_autoadd_duplicate_choice(dynamic raw);
+
+  @protected
+  Nutrition dco_decode_box_autoadd_nutrition(dynamic raw);
 
   @protected
   ProviderInput dco_decode_box_autoadd_provider_input(dynamic raw);
@@ -256,6 +262,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BackupNutritionIssue> dco_decode_list_backup_nutrition_issue(
+    dynamic raw,
+  );
 
   @protected
   List<Candidate> dco_decode_list_candidate(dynamic raw);
@@ -327,6 +338,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Measure dco_decode_measure(dynamic raw);
 
   @protected
+  Nutrition dco_decode_nutrition(dynamic raw);
+
+  @protected
+  NutritionPresentation dco_decode_nutrition_presentation(dynamic raw);
+
+  @protected
   int? dco_decode_opt_CastedPrimitive_i_64(dynamic raw);
 
   @protected
@@ -343,6 +360,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DuplicateChoice? dco_decode_opt_box_autoadd_duplicate_choice(dynamic raw);
+
+  @protected
+  Nutrition? dco_decode_opt_box_autoadd_nutrition(dynamic raw);
 
   @protected
   Recipe? dco_decode_opt_box_autoadd_recipe(dynamic raw);
@@ -566,6 +586,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Amount sse_decode_amount(SseDeserializer deserializer);
 
   @protected
+  BackupNutritionIssue sse_decode_backup_nutrition_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -591,6 +616,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DuplicateChoice sse_decode_box_autoadd_duplicate_choice(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Nutrition sse_decode_box_autoadd_nutrition(SseDeserializer deserializer);
 
   @protected
   ProviderInput sse_decode_box_autoadd_provider_input(
@@ -659,6 +687,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BackupNutritionIssue> sse_decode_list_backup_nutrition_issue(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<Candidate> sse_decode_list_candidate(SseDeserializer deserializer);
@@ -752,6 +785,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Measure sse_decode_measure(SseDeserializer deserializer);
 
   @protected
+  Nutrition sse_decode_nutrition(SseDeserializer deserializer);
+
+  @protected
+  NutritionPresentation sse_decode_nutrition_presentation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_CastedPrimitive_i_64(SseDeserializer deserializer);
 
   @protected
@@ -770,6 +811,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DuplicateChoice? sse_decode_opt_box_autoadd_duplicate_choice(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Nutrition? sse_decode_opt_box_autoadd_nutrition(SseDeserializer deserializer);
 
   @protected
   Recipe? sse_decode_opt_box_autoadd_recipe(SseDeserializer deserializer);
@@ -1019,6 +1063,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_amount(Amount self, SseSerializer serializer);
 
   @protected
+  void sse_encode_backup_nutrition_issue(
+    BackupNutritionIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -1051,6 +1101,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_duplicate_choice(
     DuplicateChoice self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_nutrition(
+    Nutrition self,
     SseSerializer serializer,
   );
 
@@ -1140,6 +1196,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_backup_nutrition_issue(
+    List<BackupNutritionIssue> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_candidate(
@@ -1262,6 +1324,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_measure(Measure self, SseSerializer serializer);
 
   @protected
+  void sse_encode_nutrition(Nutrition self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_nutrition_presentation(
+    NutritionPresentation self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_CastedPrimitive_i_64(int? self, SseSerializer serializer);
 
   @protected
@@ -1282,6 +1353,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_duplicate_choice(
     DuplicateChoice? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_nutrition(
+    Nutrition? self,
     SseSerializer serializer,
   );
 

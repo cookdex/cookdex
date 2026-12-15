@@ -1,0 +1,7 @@
+USDA FoodData Central — SR Legacy (April 2018)
+
+Nutrition composition data from the U.S. Department of Agriculture, Agricultural Research Service, Beltsville Human Nutrition Research Center, FoodData Central. Standard Reference Legacy, April 2018. Accessed December 3, 2026. https://fdc.nal.usda.gov/
+
+USDA publishes these data in the public domain under CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+cookdex selects a subset and supplies concise food labels. Ingredient matching, quantity estimates and recipe calculations are cookdex features. Use of these data does not imply USDA endorsement.

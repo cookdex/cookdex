@@ -62,6 +62,7 @@ fn list<'a>(value: &'a Value, key: &str, warnings: &mut Vec<String>) -> &'a [Val
 pub fn written(value: &Value, now: &str) -> Result<(Recipe, Vec<String>)> {
     let mut warnings = Vec::new();
     let mut content = RecipeContent {
+        nutrition: None,
         title: field(value, "title", 160, "title", &mut warnings),
         description: field(value, "description", 2000, "description", &mut warnings),
         servings: field(value, "servings", 80, "servings", &mut warnings),

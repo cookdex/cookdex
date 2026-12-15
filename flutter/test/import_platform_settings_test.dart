@@ -25,24 +25,72 @@ class _KeyPlatform implements ImportPlatform {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('custom-model key test errors suggest recommended without sending recipe data', () async {
-    for (final status in [400, 403, 404, 429, 503]) {
-      final platform = _KeyPlatform('synthetic-custom', status);
-      await expectLater(
-        SettingsPlatform().testKey(platform),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('recommended model'),
+  test(
+    'custom-model key test errors suggest default without sending recipe data',
+    () async {
+      for (final status in [400, 403, 404, 429, 503]) {
+        final platform = _KeyPlatform('synthetic-custom', status);
+        await expectLater(
+          SettingsPlatform().testKey(platform),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('default model'),
+            ),
           ),
-        ),
-      );
-      expect(platform.sent!['input'], 'Reply OK.');
-      expect(platform.sent!['store'], false);
-    }
-  });
+        );
+        expect(platform.sent!['input'], 'Reply OK.');
+        expect(platform.sent!['store'], false);
+      }
+    },
+  );
   const channel = MethodChannel('com.sylph.cookdex.dev/import');
+  test(
+    'native Import migrates only the two presets without rewriting the key',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      var saved = <String, Object>{};
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'settings') return {'hasKey': true, ...saved};
+        expect(call.method, 'saveSettings');
+        saved = Map<String, Object>.from(call.arguments as Map);
+        expect(saved.remove('key'), '');
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final platform = NativeImportPlatform();
+      for (final id in ['gemini-3.8-flash', 'gemini-3.1-pro-preview']) {
+        for (final level in SmartImportSettings.thinkingValues) {
+          saved = {'model': id, 'effort': level};
+          final result = await platform.settings();
+          expect(result.hasKey, isTrue);
+          expect(result.model, 'gemini-4-hydrogen');
+          expect(result.thinking, switch (level) {
+            'standard' || 'minimal' => 'low',
+            'thorough' => 'high',
+            _ => level,
+          });
+        }
+      }
+      expect(calls, everyElement('settings'));
+      for (final id in [
+        'gemini-3.8-flash',
+        'gemini-3.1-pro-preview',
+        'gemini-3.8-flash-custom',
+        '.cookdex-custom.gemini-3.8-flash',
+      ]) {
+        await platform.saveSettings(key: '', model: id, effort: 'medium');
+        expect(saved['model'], matches(RegExp(r'^[A-Za-z0-9._-]{1,120}$')));
+        final custom = await platform.settings();
+        expect(custom.model, id);
+        expect(custom.thinking, 'medium');
+      }
+    },
+  );
   test('old device settings default to Standard and effort uses only native settings', () async {
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

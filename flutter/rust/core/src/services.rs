@@ -114,11 +114,13 @@ impl Operation {
         result
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub id: RecipeId,
     pub title: String,
     pub description: String,
+    #[serde(deserialize_with = "ingredient_names")]
     pub ingredients: Vec<String>,
     pub tags: Vec<String>,
     pub notes: String,
@@ -130,6 +132,16 @@ pub struct Summary {
     pub cook_time: String,
     pub total_time: String,
     pub revision: u64,
+}
+fn ingredient_names<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error> {
+    #[derive(serde::Deserialize)]
+    struct Name {
+        name: String,
+    }
+    let names = <Vec<Name> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(names.into_iter().map(|n| n.name).collect())
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictVersion {
@@ -176,6 +188,7 @@ pub struct RestoreReport {
     pub updated: u32,
     pub skipped: u32,
     pub conflicts: Vec<RecipeId>,
+    pub preserved_nutrition: Vec<RecipeId>,
 }
 pub struct RecipeBackup {
     pub bytes: Vec<u8>,
@@ -243,6 +256,7 @@ struct RecipeCache {
     token: (i64, i64),
     stored: storage::Snapshot,
     view: Snapshot,
+    size: storage::CollectionSize,
 }
 impl Service {
     pub fn open(paths: &impl AppPaths) -> Result<Self> {
@@ -366,8 +380,15 @@ impl Service {
         shopping::validate(&items)?;
         Ok(items)
     }
-    fn conflicts(db: &rusqlite::Connection) -> Result<Vec<Conflict>> {
-        let value = sync_store::conflicts(db).map_err(db_error)?;
+    fn conflicts(
+        db: &rusqlite::Connection,
+        validated_excluded: Option<&[String]>,
+    ) -> Result<Vec<Conflict>> {
+        let value = match validated_excluded {
+            Some(excluded) => sync_store::conflicts_excluding(db, excluded),
+            None => sync_store::conflicts(db),
+        }
+        .map_err(db_error)?;
         value
             .as_array()
             .ok_or(Error::InvalidData)?
@@ -401,36 +422,31 @@ impl Service {
             .collect()
     }
     fn snapshot_from(db: &rusqlite::Connection, s: &storage::Snapshot) -> Result<Snapshot> {
+        Self::snapshot_from_inner(db, s, None)
+    }
+    fn snapshot_from_inner(
+        db: &rusqlite::Connection,
+        s: &storage::Snapshot,
+        validated_excluded: Option<&[String]>,
+    ) -> Result<Snapshot> {
+        // Storage (or the mutation's canonical validator) already checked these
+        // complete bodies. Project summaries without decoding nutrition again.
+        let mut summaries = s
+            .book
+            .recipes
+            .iter()
+            .map(|value| {
+                <Summary as serde::Deserialize>::deserialize(value).map_err(|_| Error::InvalidData)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        summaries.sort_by(|a, b| a.id.0.cmp(&b.id.0));
         Ok(Snapshot {
             generation: s.generation,
             set_aside_count: s.set_aside.len() as u32,
-            summaries: Self::recipes(&s.book)?
-                .into_iter()
-                .map(|r| Summary {
-                    id: r.id,
-                    title: r.content.title,
-                    description: r.content.description,
-                    ingredients: r
-                        .content
-                        .ingredients
-                        .iter()
-                        .map(|i| i.name.clone())
-                        .collect(),
-                    tags: r.content.tags,
-                    notes: r.content.notes,
-                    favorite: r.favorite,
-                    created_at: r.created_at,
-                    updated_at: r.updated_at,
-                    servings: r.content.servings,
-                    prep_time: r.content.prep_time,
-                    cook_time: r.content.cook_time,
-                    total_time: r.content.total_time,
-                    revision: r.revision,
-                })
-                .collect(),
+            summaries,
             shopping: Self::shopping(&s.book)?,
             shopping_categories: s.book.shopping_setup.categories.clone(),
-            conflicts: Self::conflicts(db)?,
+            conflicts: Self::conflicts(db, validated_excluded)?,
             has_previous: storage::previous(db).map_err(db_error)?.is_some(),
         })
     }
@@ -481,12 +497,14 @@ impl Service {
         }
         *cache = None;
         let stored = storage::load(db).map_err(db_error)?;
-        let view = Self::snapshot_from(db, &stored)?;
+        let view = Self::snapshot_from_inner(db, &stored, Some(&stored.set_aside))?;
         if storage::version(db).map_err(db_error)? != (stored.generation, token.1) {
             return Err(Error::StaleWrite);
         }
         *cache = Some(RecipeCache {
             token: (stored.generation, token.1),
+            size: storage::CollectionSize::from_validated(&stored.book.recipes)
+                .map_err(db_error)?,
             stored,
             view,
         });
@@ -510,6 +528,7 @@ impl Service {
         }
         let (changed, deleted) = edit(&current.stored.book)?;
         backup::validate_collection(&changed)?;
+        let size = current.size.changed(&changed, &deleted).map_err(db_error)?;
         let mut book = current.stored.book.clone();
         let saved_at = now();
         for r in &changed {
@@ -568,6 +587,7 @@ impl Service {
                 book.fields(),
                 &changed,
                 &deleted,
+                &size,
                 &saved_at,
             )
             .map_err(db_error)?;
@@ -590,6 +610,7 @@ impl Service {
             self.session.sync.local_recipe_changed();
             *cache = Some(RecipeCache {
                 token: (next, current.token.1),
+                size,
                 stored: storage::Snapshot {
                     generation: next,
                     book,
@@ -692,6 +713,20 @@ impl Service {
     ) -> Result<Snapshot> {
         content.validate()?;
         content.tidy_names();
+        self.save_preserving_fields(generation, base, content, operation)
+    }
+
+    /// A reviewed edit may deliberately retain exact original spelling and
+    /// whitespace. Validation, revision checks, history and sync are the same
+    /// as an ordinary edit; only input cleanup has already been decided.
+    pub fn save_preserving_fields(
+        &self,
+        generation: i64,
+        base: Option<Recipe>,
+        content: RecipeContent,
+        operation: &Operation,
+    ) -> Result<Snapshot> {
+        content.validate()?;
         self.mutate_recipes(generation, operation, false, |book| {
             let mut recipe = if let Some(base) = base {
                 let current = recipe_from_book(book, &base.id)?;
@@ -816,6 +851,10 @@ impl Service {
         let db = self.session.connection().map_err(db_error)?;
         rolling_snapshots::read(&db, id).map_err(db_error)
     }
+    pub fn rolling_snapshot_restore_bytes(&self, id: &str) -> Result<Vec<u8>> {
+        let db = self.session.connection().map_err(db_error)?;
+        rolling_snapshots::read_for_restore(&db, id).map_err(db_error)
+    }
     pub fn backup(&self, operation: &Operation) -> Result<Vec<u8>> {
         Ok(self.backup_report(operation)?.bytes)
     }
@@ -866,8 +905,19 @@ impl Service {
         })
     }
     pub fn preview_restore(&self, bytes: &[u8], operation: &Operation) -> Result<RestorePreview> {
+        self.preview_restore_with_nutrition_choice(bytes, &[], operation)
+    }
+    /// Round B supplies the choice UI; callers must explicitly name every
+    /// unreadable nutrition block, as reported by the pure backup preview.
+    pub fn preview_restore_with_nutrition_choice(
+        &self,
+        bytes: &[u8],
+        without_nutrition: &[String],
+        operation: &Operation,
+    ) -> Result<RestorePreview> {
         operation.check()?;
-        let (recipes, shopping_setup) = backup::read_with_setup(bytes)?;
+        let (recipes, shopping_setup) =
+            backup::read_nutrition_preview(bytes)?.accept_without_nutrition(without_nutrition)?;
         let mut db = self.session.connection().map_err(db_error)?;
         let s = storage::load(&mut db).map_err(db_error)?;
         let mut report = merge_recipes(&mut s.book.clone(), &recipes)?;
@@ -981,6 +1031,7 @@ impl Service {
                 current.stored.book.fields().with_shopping(&rows, &setup),
                 &[],
                 &[],
+                &current.size,
                 &now(),
             )
             .map_err(db_error)?;
@@ -1275,8 +1326,21 @@ fn merge_recipes(book: &mut storage::Book, incoming: &[Recipe]) -> Result<Restor
                 chrono::DateTime::parse_from_rfc3339(&r.updated_at).map_err(|_| Error::InvalidData)
             };
             if date(r)? > date(old)? {
-                recipes[index] = r.clone();
-                put_recipe(book, r.clone())?;
+                let mut accepted = r.clone();
+                if accepted.content.nutrition.is_none() && old.content.nutrition.is_some() {
+                    accepted.content.nutrition = old.content.nutrition.clone();
+                    accepted.schema_version = 3;
+                    accepted.revision = accepted
+                        .revision
+                        .max(old.revision)
+                        .checked_add(1)
+                        .ok_or(Error::Limit)?;
+                    accepted.updated_at = now();
+                    report.preserved_nutrition.push(r.id.clone());
+                }
+                accepted.validate()?;
+                recipes[index] = accepted.clone();
+                put_recipe(book, accepted)?;
                 report.updated += 1;
             } else if date(r)? == date(old)? && r != old {
                 report.conflicts.push(r.id.clone());

@@ -73,8 +73,14 @@ V Request(const std::vector<uint8_t>& body, const std::atomic<unsigned>& generat
   return V(M{{V("status"), V(static_cast<int>(reply.status))}, {V("bytes"), V(std::vector<uint8_t>(response.begin(), response.end()))}});
 }
 }
-SmartChannel::SmartChannel(flutter::BinaryMessenger* messenger, HWND window) : window_(window) {
-  channel_ = std::make_unique<flutter::MethodChannel<V>>(messenger, "com.sylph.cookdex.dev/import", &flutter::StandardMethodCodec::GetInstance());
+std::string ReadGeminiKeyForSousChef() {
+  auto settings = Read();
+  return std::move(settings.key);
+}
+
+SmartChannel::SmartChannel(flutter::BinaryMessenger* messenger, HWND window,
+    const char* channel_name) : window_(window) {
+  channel_ = std::make_unique<flutter::MethodChannel<V>>(messenger, channel_name, &flutter::StandardMethodCodec::GetInstance());
   channel_->SetMethodCallHandler([this, window](const auto& call, auto result) {
     const auto method = call.method_name();
     try {
@@ -95,10 +101,14 @@ SmartChannel::SmartChannel(flutter::BinaryMessenger* messenger, HWND window) : w
           if (!key.empty()) settings.key = key;
         }
         Write(settings); SecureZeroMemory(settings.key.data(), settings.key.size()); result->Success();
-      } else if (method == "providerRequest" || method == "pickPhotos") {
+      } else if (method == "providerRequest" || method == "pickPhotos" || method == "pasteSousChefPhoto") {
         const auto token = generation_.load();
         std::function<V()> run;
-        if (method == "pickPhotos") {
+        if (method == "pasteSousChefPhoto") {
+          if (busy_.exchange(true)) { result->Error("busy", "Finish the current request first."); return; }
+          try { run = ReadSousChefClipboardPhoto(); }
+          catch (...) { busy_ = false; result->Error("picker", "Windows could not read the photo."); return; }
+        } else if (method == "pickPhotos") {
           const auto* args = call.arguments() ? std::get_if<M>(call.arguments()) : nullptr;
           const auto value = [args](const char* key) -> const V* {
             if (!args) return nullptr;
@@ -139,15 +149,15 @@ SmartChannel::SmartChannel(flutter::BinaryMessenger* messenger, HWND window) : w
             V value; std::string error;
             try { value = run(); }
             catch (const std::exception& e) {
-              error = method == "pickPhotos" ? "Windows could not prepare the selected photos." : e.what();
+              error = method != "providerRequest" ? "Windows could not prepare the selected photos." : e.what();
             } catch (...) {
-              error = method == "pickPhotos" ? "Windows could not prepare the selected photos." : "The request failed.";
+              error = method != "providerRequest" ? "Windows could not prepare the selected photos." : "The request failed.";
             }
             if (!closed_) {
               auto callback = new std::function<void()>([this, reply, value = std::move(value), error, token, method]() {
-                if (method == "pickPhotos" && generation_ != token) reply->Success();
+                if (method != "providerRequest" && generation_ != token) reply->Success();
                 else if (error.empty()) reply->Success(value);
-                else reply->Error(method == "pickPhotos" ? "picker" : "import", error);
+                else reply->Error(method != "providerRequest" ? "picker" : "import", error);
               });
               if (!PostMessageW(window, kReply, 0, reinterpret_cast<LPARAM>(callback))) delete callback;
             }

@@ -1,8 +1,14 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 use uuid::Uuid;
+mod size;
+pub(crate) use size::CollectionSize;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -101,15 +107,17 @@ pub fn open(path: &Path) -> Result<Connection, String> {
             CREATE TABLE local (key TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE heads (recipe_id TEXT PRIMARY KEY, revision_id TEXT NOT NULL);
             CREATE TABLE history (id TEXT PRIMARY KEY, recipe_id TEXT NOT NULL, body TEXT NOT NULL);
-            PRAGMA user_version=2;
+            PRAGMA user_version=3;
             PRAGMA application_id=1128552518;").map_err(err)?;
         tx.execute(
             "INSERT INTO state VALUES(1,0,?1)",
             [Uuid::new_v4().to_string()],
         )
         .map_err(err)?;
-    } else if owner != APPLICATION_ID || version != 2 {
+    } else if owner != APPLICATION_ID || !matches!(version, 2 | 3) {
         return Err("Unsupported or non-Flutter database; data was not changed.".into());
+    } else if version == 2 {
+        migrate_nutrition(&tx, path)?;
     }
     tx.query_row("SELECT generation FROM state WHERE id=1", [], |r| {
         r.get::<_, i64>(0)
@@ -117,6 +125,55 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     .map_err(err)?;
     tx.commit().map_err(err)?;
     Ok(db)
+}
+
+fn migrate_nutrition(db: &Connection, path: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let bytes = crate::sync_store::phone_backup::encode_connection(db, true)?;
+    // Validate by restoring into a fresh independent layout-3 store, retaining
+    // selected conflicts and deletions, before writing the live version fence.
+    let mut verification = open(Path::new(":memory:"))?;
+    crate::sync_store::phone_backup::restore(&mut verification, &bytes)?;
+    if snapshot(db)?.book != snapshot(&verification)?.book
+        || crate::sync_store::export(db)?.events != crate::sync_store::export(&verification)?.events
+        || crate::sync_store::conflicts(db)? != crate::sync_store::conflicts(&verification)?
+    {
+        return Err("Pre-migration backup verification failed; data was not changed.".into());
+    }
+    let heads = |db: &Connection| -> Result<Vec<(String, String)>, String> {
+        let mut query = db
+            .prepare("SELECT recipe_id,revision_id FROM heads ORDER BY recipe_id")
+            .map_err(err)?;
+        query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    };
+    if heads(db)? != heads(&verification)? {
+        return Err("Pre-migration selections did not verify.".into());
+    }
+    if path != Path::new(":memory:") {
+        let parent = path
+            .parent()
+            .ok_or("Missing migration backup directory")?
+            .join("nutrition-migration-backups");
+        std::fs::create_dir_all(&parent).map_err(err)?;
+        let target = parent.join(format!("cookdex-pre-nutrition-v2-{}.gz", Uuid::new_v4()));
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&target)
+            .map_err(err)?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(err)?;
+        drop(file);
+        if std::fs::read(&target).map_err(err)? != bytes {
+            return Err("Pre-migration backup write did not verify.".into());
+        }
+    }
+    db.execute_batch("PRAGMA user_version=3;").map_err(err)
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -146,7 +203,7 @@ pub(crate) fn put_local<T: Serialize + ?Sized>(
 // Validate a copy only: schema migration in the typed view must never change
 // immutable history payloads or their digests.
 pub(crate) fn validate_recipe(value: &Value) -> Result<(), String> {
-    crate::recipe::Recipe::from_json(&serde_json::to_vec(value).map_err(err)?)
+    crate::recipe::Recipe::from_value(value)
         .map(|_| ())
         .map_err(err)
 }
@@ -328,8 +385,12 @@ pub fn load(db: &mut Connection) -> Result<Snapshot, String> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    crate::sync_store::compact(&tx)?;
     let result = snapshot(&tx)?;
+    // Compaction never changes current projections/heads. Reuse this validated
+    // snapshot instead of reading every current recipe and head twice.
+    if result.set_aside.is_empty() {
+        crate::sync_store::compact_validated(&tx)?;
+    }
     tx.commit().map_err(err)?;
     Ok(result)
 }
@@ -368,15 +429,7 @@ pub(crate) fn validate(book: &Book) -> Result<(), String> {
             return Err("Duplicate recipe identity.".into());
         }
     }
-    let mut legacy_size = serde_json::to_value(book).map_err(err)?;
-    legacy_size
-        .as_object_mut()
-        .ok_or("Invalid collection")?
-        .remove("shoppingSetup");
-    if serde_json::to_vec(&legacy_size).map_err(err)?.len() > 32 * 1024 * 1024 {
-        return Err("Collection exceeds 32 MB native save limit.".into());
-    }
-    Ok(())
+    CollectionSize::from_validated(&book.recipes)?.validate(book.fields())
 }
 
 pub fn save(
@@ -409,22 +462,15 @@ pub(crate) fn save_validated_changes(
     book: BookFields<'_>,
     changed: &[crate::recipe::Recipe],
     deleted: &[crate::recipe::RecipeId],
+    size: &CollectionSize,
     saved_at: &str,
 ) -> Result<i64, String> {
     crate::backup::validate_collection(changed).map_err(err)?;
     if book.recipes.len() > crate::recipe::MAX_ITEMS {
         return Err("Collection exceeds limit".into());
     }
-    // Keep the existing whole-book byte bound and previous-save recovery. This
-    // serialization is necessary; reparsing/validating every recipe is not.
     let setup = book.shopping_setup.ok_or("Missing shopping setup")?;
-    let bounded = BookFields {
-        shopping_setup: None,
-        ..book
-    };
-    if serde_json::to_vec(&bounded).map_err(err)?.len() > crate::recipe::MAX_COLLECTION_BYTES {
-        return Err("Collection exceeds 32 MB native save limit.".into());
-    }
+    size.validate(book)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -504,7 +550,10 @@ fn save_inner(
         put_local(
             &tx,
             "previous",
-            &json!({"savedAt":saved_at,"book":old.book}),
+            &PreviousSave {
+                book: old.book.fields(),
+                saved_at,
+            },
         )?;
     }
     let conflicts = crate::sync_store::conflicts(&tx)?;
@@ -523,11 +572,17 @@ fn save_inner(
         .iter()
         .map(|r| r["id"].as_str().unwrap())
         .collect();
+    let old_recipes: HashMap<&str, &Value> = old
+        .book
+        .recipes
+        .iter()
+        .map(|r| (r["id"].as_str().expect("validated identity"), r))
+        .collect();
     for recipe in &book.recipes {
-        if old.book.recipes.contains(recipe) {
+        let id = recipe["id"].as_str().unwrap();
+        if old_recipes.get(id).is_some_and(|old| *old == recipe) {
             continue;
         }
-        let id = recipe["id"].as_str().unwrap();
         let rev = record(&tx, id, json!({"kind":"put","recipe":recipe}))?;
         tx.execute("INSERT INTO recipes VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET body=excluded.body,revision_id=excluded.revision_id", params![id,recipe.to_string(),rev]).map_err(err)?;
     }
@@ -561,7 +616,12 @@ fn save_inner(
     let generation = expected.checked_add(1).ok_or("Generation overflow")?;
     tx.execute("UPDATE state SET generation=?1 WHERE id=1", [generation])
         .map_err(err)?;
-    crate::sync_store::compact(&tx)?;
+    if old.set_aside.is_empty() {
+        // Every old current body and every replacement was already validated.
+        crate::sync_store::compact_validated(&tx)?;
+    } else {
+        crate::sync_store::compact(&tx)?;
+    }
     if fail_before_commit {
         return Err("Injected failure before commit".into());
     }

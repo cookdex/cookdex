@@ -12,6 +12,7 @@ import 'feedback.dart';
 import 'facelift_motion.dart';
 import 'facelift_tokens.dart';
 import 'recipe_metadata.dart';
+import 'sous_chef_widgets.dart' show SousChefIcon;
 import 'facelift_sheet_tiles.dart';
 
 export 'facelift_sheet_tiles.dart';
@@ -240,9 +241,22 @@ Future<bool> confirmRestore(
   content: PixelSingleChildScrollView(
     child: Text(
       '${report.added} new · ${report.updated} updated · ${report.skipped} skipped'
+      '${report.preservedNutrition.isEmpty ? '' : '\nExisting nutrition for ${report.preservedNutrition.length} ${report.preservedNutrition.length == 1 ? 'recipe' : 'recipes'} will be kept.'}'
       '${report.shoppingSetup ? '\nShopping categories, aisle order and remembered placements on this device will be replaced by the backup.' : ''}'
       '${report.conflicts.isEmpty ? '' : '\n${report.conflicts.length} ${report.conflicts.length == 1 ? 'conflict' : 'conflicts'} will be kept unchanged.'}',
     ),
+  ),
+);
+
+Future<bool> confirmImportWithoutNutrition(
+  BuildContext context,
+  int count,
+) => confirmCookdex(
+  context,
+  title: 'Import recipe ZIP?',
+  action: 'Import without nutrition',
+  content: Text(
+    'Nutrition for $count ${count == 1 ? 'recipe' : 'recipes'} couldn’t be read.',
   ),
 );
 
@@ -331,12 +345,21 @@ Future<void> showRecipeActions({
   required RecipeSummary recipe,
   VoidCallback? onDeleted,
   VoidCallback? onEdit,
+  VoidCallback? onAddTimer,
+  VoidCallback? onSousChef,
+  bool chatOpen = false,
   Future<void> Function(String choice)? onAction,
 }) async {
   final choice = await showCookdexSheet<String>(
     context,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-    child: _RecipeActionChoices(recipe: recipe, store: store),
+    child: _RecipeActionChoices(
+      recipe: recipe,
+      store: store,
+      addTimer: onAddTimer != null,
+      sousChef: onSousChef != null,
+      chatOpen: chatOpen,
+    ),
   );
   if (choice == null || !context.mounted) return;
   if (choice == 'delete') {
@@ -361,6 +384,10 @@ Future<void> showRecipeActions({
         );
       }
     }
+  } else if (choice == 'sousChef' && onSousChef != null) {
+    onSousChef();
+  } else if (choice == 'timer' && onAddTimer != null) {
+    onAddTimer();
   } else if (choice == 'edit' && onEdit != null) {
     onEdit();
   } else if (onAction != null) {

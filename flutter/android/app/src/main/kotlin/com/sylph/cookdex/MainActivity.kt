@@ -30,6 +30,7 @@ internal fun cameraPermissionAnswer(result: Int?, showRationale: Boolean): Strin
 
 class MainActivity : FlutterFragmentActivity() {
     private var platformChannel: MethodChannel? = null
+    private var timerHost: TimerHost? = null
     private var frameHints: FramePerformanceHints? = null
     private val startupSplash = StartupSplash(this)
     private val firstFrame = object : FlutterUiDisplayListener {
@@ -64,6 +65,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private var importHost: ImportHost? = null
+    private var nutritionHost: ImportHost? = null
+    private var sousChefHost: SousChefHost? = null
     private var incomingShareHost: IncomingShareHost? = null
     private var exportHost: ExportHost? = null
     private var pickerResult: MethodChannel.Result? = null
@@ -81,6 +84,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         frameHints = FramePerformanceHints(this, flutterEngine)
+        timerHost = TimerHost(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "com.sylph.cookdex.dev/timers"))
         if (packageName == "com.sylph.cookdex.dev.profile") {
             // The implementation exists only in the isolated profile source set.
             Class.forName("com.sylph.cookdex.ProfileTouchInput")
@@ -89,6 +94,12 @@ class MainActivity : FlutterFragmentActivity() {
         }
         flutterEngine.renderer.addIsDisplayingFlutterUiListener(firstFrame)
         importHost = ImportHost(this)
+        // Independent worker and cancellation generation; credentials stay in
+        // the existing shared secure store and never cross the channel on read.
+        nutritionHost = ImportHost(this)
+        sousChefHost = SousChefHost(this,
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.sylph.cookdex.dev/sous-chef"),
+            importHost!!::sousChefKey)
         exportHost = ExportHost(this)
         incomingShareHost = IncomingShareHost(this, importHost!!,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.sylph.cookdex.dev/incoming"))
@@ -97,6 +108,8 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result -> exportHost!!.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.sylph.cookdex.dev/import")
             .setMethodCallHandler { call, result -> importHost!!.handle(call, result) }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.sylph.cookdex.dev/nutrition")
+            .setMethodCallHandler { call, result -> nutritionHost!!.handle(call, result) }
         platformChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.sylph.cookdex.dev/platform")
         platformChannel!!.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -196,6 +209,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        timerHost?.open(intent)
         if (incomingShareHost?.accept(intent, false) == true) setIntent(Intent(Intent.ACTION_MAIN))
     }
 
@@ -211,6 +225,7 @@ class MainActivity : FlutterFragmentActivity() {
             callback?.success(hasCameraPermission())
             return
         }
+        if (timerHost?.onActivityResult(requestCode, resultCode, data) == true) return
         if (importHost?.onActivityResult(requestCode, resultCode, data) == true) return
         if (exportHost?.onActivityResult(requestCode, resultCode, data) == true) return
         if (requestCode != zipRequest) return
@@ -244,15 +259,19 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onResume() {
         frameHints?.setResumed(true)
         super.onResume()
+        timerHost?.visible(true)
+        timerHost?.open(intent)
     }
 
     override fun onPause() {
+        timerHost?.visible(false)
         frameHints?.setResumed(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == TimerHost.REQUEST_NOTIFICATIONS) timerHost?.permissionResult()
         if (requestCode == cameraPermissionRequest) {
             val callback = cameraPermission
             cameraPermission = null
@@ -266,6 +285,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        timerHost?.close()
+        timerHost = null
         frameHints?.close()
         flutterEngine?.renderer?.removeIsDisplayingFlutterUiListener(firstFrame)
         startupSplash.close()
@@ -276,6 +297,8 @@ class MainActivity : FlutterFragmentActivity() {
         cameraSettings?.success(false); cameraSettings = null
         incomingShareHost?.close()
         importHost?.close()
+        nutritionHost?.close()
+        sousChefHost?.close()
         exportHost?.close()
         pickerResult?.error("cancelled", "File selection was cancelled.", null)
         pickerResult = null

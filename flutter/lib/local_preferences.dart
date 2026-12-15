@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 
 import 'create_preferences.dart';
+import 'model_preferences.dart';
+import 'sous_chef_preferences.dart';
 import 'debounced_preference_write.dart';
 
 enum SearchField { title, ingredients, tags, notes, description }
@@ -53,11 +55,26 @@ class LocalPreferences extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
   bool wallpaperColors = false;
   bool shoppingKeepAwake = false;
+  bool stepTimers = true;
   bool useAiForLink = false;
   YoutubeWatchModel youtubeWatchModel = YoutubeWatchModel.flash;
   bool saveImportPhotos = false;
+  // Shared by automatic import and explicit recipe estimates. Kept separate
+  // from the import and Smart Create model selections.
+  static const recommendedNutritionModel = 'gemini-3.5-flash-lite';
+  static const recommendedNutritionThinking = 'high';
+  bool estimateNutrition = true;
+  String nutritionModel = recommendedNutritionModel;
+  String nutritionThinking = recommendedNutritionThinking;
+  bool nutritionUsesRecommended = true;
   CreatePreferences _createPreferences = const CreatePreferences.defaults();
   CreatePreferences get createPreferences => _createPreferences;
+  SousChefPreferences _sousChef = const SousChefPreferences();
+  SousChefPreferences get sousChef => _sousChef;
+  void setSousChef(SousChefPreferences value) {
+    _sousChef = value.copyWith();
+    _changed();
+  }
 
   // Keep the original storage location so existing backups and older versions
   // retain the same list while Shopping and Smart Create share its editor.
@@ -119,6 +136,7 @@ class LocalPreferences extends ChangeNotifier {
     if (!await file.exists()) return result;
     try {
       final map = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      result._sousChef = SousChefPreferences.fromJson(map['sousChef']);
       result.query = map['query'] is String ? map['query'] as String : '';
       final kept = map['keptSeparate'];
       if (kept is Map) {
@@ -155,6 +173,7 @@ class LocalPreferences extends ChangeNotifier {
           ThemeMode.system;
       result.wallpaperColors = map['wallpaperColors'] == true;
       result.shoppingKeepAwake = map['shoppingKeepAwake'] == true;
+      result.stepTimers = map['stepTimers'] != false;
       result.useAiForLink = map['useAiForLink'] == true;
       result.youtubeWatchModel = YoutubeWatchModel.values.firstWhere(
         (choice) => choice.name == map['youtubeWatchModel'],
@@ -164,6 +183,25 @@ class LocalPreferences extends ChangeNotifier {
         map['smartCreate'],
       );
       result.saveImportPhotos = map['saveImportPhotos'] == true;
+      result.estimateNutrition = map['estimateNutrition'] != false;
+      final nutritionModel = map['nutritionModel'];
+      final hasNutritionModel =
+          nutritionModel is String && nutritionModel.trim().isNotEmpty;
+      result.nutritionUsesRecommended = map['nutritionUsesRecommended'] is bool
+          ? map['nutritionUsesRecommended'] as bool
+          : !hasNutritionModel;
+      if (!result.nutritionUsesRecommended) {
+        final thinking = map['nutritionThinking'];
+        final pair = restoreModel(
+          hasNutritionModel ? nutritionModel.trim() : recommendedNutritionModel,
+          thinking is String ? thinking : recommendedNutritionThinking,
+        );
+        result.nutritionModel = pair.model;
+        if (CreatePreferences.thinkingLevels(pair.model)
+            .contains(pair.thinking)) {
+          result.nutritionThinking = pair.thinking;
+        }
+      }
       result.checkUpdatesAutomatically =
           map['checkUpdatesAutomatically'] == true;
       result.dismissedUpdateVersion = map['dismissedUpdateVersion'] is String
@@ -268,8 +306,47 @@ class LocalPreferences extends ChangeNotifier {
     _changed();
   }
 
+  void setStepTimers(bool value) {
+    if (stepTimers == value) return;
+    stepTimers = value;
+    _changed();
+  }
+
   void setSaveImportPhotos(bool value) {
     saveImportPhotos = value;
+    _changed();
+  }
+
+  void setEstimateNutrition(bool value) {
+    if (estimateNutrition == value) return;
+    estimateNutrition = value;
+    _changed();
+  }
+
+  void setNutritionModel(
+    String model,
+    String thinking, {
+    bool useRecommended = false,
+  }) {
+    final selectedModel = useRecommended
+        ? recommendedNutritionModel
+        : model.trim();
+    final selectedThinking = useRecommended
+        ? recommendedNutritionThinking
+        : thinking;
+    if (selectedModel.isEmpty ||
+        !CreatePreferences.thinkingLevels(selectedModel)
+            .contains(selectedThinking)) {
+      return;
+    }
+    if (nutritionModel == selectedModel &&
+        nutritionThinking == selectedThinking &&
+        nutritionUsesRecommended == useRecommended) {
+      return;
+    }
+    nutritionModel = selectedModel;
+    nutritionThinking = selectedThinking;
+    nutritionUsesRecommended = useRecommended;
     _changed();
   }
 
@@ -383,10 +460,16 @@ class LocalPreferences extends ChangeNotifier {
       'themeMode': themeMode.name,
       'wallpaperColors': wallpaperColors,
       'shoppingKeepAwake': shoppingKeepAwake,
+      'stepTimers': stepTimers,
       'useAiForLink': useAiForLink,
       'youtubeWatchModel': youtubeWatchModel.name,
       'saveImportPhotos': saveImportPhotos,
+      'estimateNutrition': estimateNutrition,
+      'nutritionModel': modelForStorage(nutritionModel),
+      'nutritionThinking': nutritionThinking,
+      'nutritionUsesRecommended': nutritionUsesRecommended,
       'smartCreate': createPreferences.toJson(),
+      'sousChef': sousChef.toJson(),
       'checkUpdatesAutomatically': checkUpdatesAutomatically,
       'dismissedUpdateVersion': dismissedUpdateVersion,
       'lastUpdateCheckMs': lastUpdateCheckMs,

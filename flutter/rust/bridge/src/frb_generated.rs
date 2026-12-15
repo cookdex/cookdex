@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1183458527;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1104727386;
 
 // Section: executor
 
@@ -1165,6 +1165,75 @@ fn wire__crate__api__CoreSession_preview_restore_impl(
         },
     )
 }
+fn wire__crate__api__CoreSession_preview_restore_with_nutrition_choice_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CoreSession_preview_restore_with_nutrition_choice",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CoreSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_bytes = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_without_nutrition = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_operation = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Operation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let mut api_that_guard = None;
+                    let mut api_operation_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_operation,
+                                1,
+                                false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            1 => {
+                                api_operation_guard = Some(api_operation.lockable_decode_sync_ref())
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let api_operation_guard = api_operation_guard.unwrap();
+                    let output_ok = crate::api::CoreSession::preview_restore_with_nutrition_choice(
+                        &*api_that_guard,
+                        api_bytes,
+                        api_without_nutrition,
+                        &*api_operation_guard,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__CoreSession_preview_shopping_removal_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1591,6 +1660,59 @@ fn wire__crate__api__CoreSession_rolling_snapshot_maintenance_impl(
         },
     )
 }
+fn wire__crate__api__CoreSession_rolling_snapshot_restore_bytes_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CoreSession_rolling_snapshot_restore_bytes",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CoreSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::CoreSession::rolling_snapshot_restore_bytes(
+                        &*api_that_guard,
+                        api_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__CoreSession_rolling_snapshots_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1699,6 +1821,77 @@ fn wire__crate__api__CoreSession_save_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let api_operation_guard = api_operation_guard.unwrap();
                     let output_ok = crate::api::CoreSession::save(
+                        &*api_that_guard,
+                        api_generation,
+                        api_base,
+                        api_fields,
+                        &*api_operation_guard,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__CoreSession_save_preserving_fields_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "CoreSession_save_preserving_fields",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CoreSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_generation = <i64>::sse_decode(&mut deserializer);
+            let api_base = <Option<crate::api::Recipe>>::sse_decode(&mut deserializer);
+            let api_fields = <crate::api::RecipeFields>::sse_decode(&mut deserializer);
+            let api_operation = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Operation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let mut api_that_guard = None;
+                    let mut api_operation_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_operation,
+                                1,
+                                false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            1 => {
+                                api_operation_guard = Some(api_operation.lockable_decode_sync_ref())
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let api_operation_guard = api_operation_guard.unwrap();
+                    let output_ok = crate::api::CoreSession::save_preserving_fields(
                         &*api_that_guard,
                         api_generation,
                         api_base,
@@ -3093,6 +3286,88 @@ fn wire__crate__api__ai_review_default_impl(
         },
     )
 }
+fn wire__crate__api__apply_nutrition_edit_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "apply_nutrition_edit",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_original = <Option<crate::api::Nutrition>>::sse_decode(&mut deserializer);
+            let api_ingredients = <Vec<crate::api::Ingredient>>::sse_decode(&mut deserializer);
+            let api_makes = <String>::sse_decode(&mut deserializer);
+            let api_serving_count = <Option<String>>::sse_decode(&mut deserializer);
+            let api_per_serving = <bool>::sse_decode(&mut deserializer);
+            let api_values = <Vec<Option<String>>>::sse_decode(&mut deserializer);
+            let api_remove = <bool>::sse_decode(&mut deserializer);
+            let api_confirm = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let output_ok = crate::api::apply_nutrition_edit(
+                        api_original,
+                        api_ingredients,
+                        api_makes,
+                        api_serving_count,
+                        api_per_serving,
+                        api_values,
+                        api_remove,
+                        api_confirm,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__backup_nutrition_issues_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "backup_nutrition_issues",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_bytes = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let output_ok = crate::api::backup_nutrition_issues(api_bytes)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__export_text_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3159,6 +3434,40 @@ fn wire__crate__api__format_ingredient_amounts_impl(
         },
     )
 }
+fn wire__crate__api__has_usable_site_nutrition_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "has_usable_site_nutrition",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_nutrition = <Option<crate::api::Nutrition>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::has_usable_site_nutrition(api_nutrition))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__inspect_page_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3187,6 +3496,84 @@ fn wire__crate__api__inspect_page_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::ServiceError>((move || {
                     let output_ok = crate::api::inspect_page(api_html, api_url)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__nutrition_presentation_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "nutrition_presentation",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_nutrition = <crate::api::Nutrition>::sse_decode(&mut deserializer);
+            let api_ingredients = <Vec<crate::api::Ingredient>>::sse_decode(&mut deserializer);
+            let api_makes = <String>::sse_decode(&mut deserializer);
+            let api_scale_half_steps = <u8>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let output_ok = crate::api::nutrition_presentation(
+                        api_nutrition,
+                        api_ingredients,
+                        api_makes,
+                        api_scale_half_steps,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__nutrition_share_line_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "nutrition_share_line",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_nutrition = <crate::api::Nutrition>::sse_decode(&mut deserializer);
+            let api_ingredients = <Vec<crate::api::Ingredient>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::nutrition_share_line(
+                        api_nutrition,
+                        api_ingredients,
+                    ))?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3565,6 +3952,39 @@ fn wire__crate__api__subscribe_impl(
         },
     )
 }
+fn wire__crate__api__validate_recipe_fields_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "validate_recipe_fields",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_fields = <crate::api::RecipeFields>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::ServiceError>((move || {
+                    let output_ok = crate::api::validate_recipe_fields(api_fields)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 
 // Section: related_funcs
 
@@ -3784,6 +4204,20 @@ impl SseDecode for crate::api::Amount {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for crate::api::BackupNutritionIssue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_recipeId = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::BackupNutritionIssue {
+            recipe_id: var_recipeId,
+            title: var_title,
+            message: var_message,
+        };
     }
 }
 
@@ -4029,6 +4463,18 @@ impl SseDecode for Vec<String> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::BackupNutritionIssue> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::BackupNutritionIssue>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -4292,6 +4738,82 @@ impl SseDecode for crate::api::Measure {
     }
 }
 
+impl SseDecode for crate::api::Nutrition {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_version = <u32>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
+        let mut var_basis = <String>::sse_decode(deserializer);
+        let mut var_servings = <Option<String>>::sse_decode(deserializer);
+        let mut var_kcal = <Option<u64>>::sse_decode(deserializer);
+        let mut var_proteinG = <Option<u64>>::sse_decode(deserializer);
+        let mut var_carbsG = <Option<u64>>::sse_decode(deserializer);
+        let mut var_fatG = <Option<u64>>::sse_decode(deserializer);
+        let mut var_fiberG = <Option<u64>>::sse_decode(deserializer);
+        let mut var_sodiumMg = <Option<u64>>::sse_decode(deserializer);
+        let mut var_portionLabel = <Option<String>>::sse_decode(deserializer);
+        let mut var_inputDigest = <String>::sse_decode(deserializer);
+        let mut var_model = <Option<String>>::sse_decode(deserializer);
+        let mut var_thinking = <Option<String>>::sse_decode(deserializer);
+        let mut var_estimatedAt = <Option<String>>::sse_decode(deserializer);
+        return crate::api::Nutrition {
+            version: var_version,
+            source: var_source,
+            basis: var_basis,
+            servings: var_servings,
+            kcal: var_kcal,
+            protein_g: var_proteinG,
+            carbs_g: var_carbsG,
+            fat_g: var_fatG,
+            fiber_g: var_fiberG,
+            sodium_mg: var_sodiumMg,
+            portion_label: var_portionLabel,
+            input_digest: var_inputDigest,
+            model: var_model,
+            thinking: var_thinking,
+            estimated_at: var_estimatedAt,
+        };
+    }
+}
+
+impl SseDecode for crate::api::NutritionPresentation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_source = <String>::sse_decode(deserializer);
+        let mut var_sourceLabel = <String>::sse_decode(deserializer);
+        let mut var_staleReason = <String>::sse_decode(deserializer);
+        let mut var_hasPerServing = <bool>::sse_decode(deserializer);
+        let mut var_hasWholeRecipe = <bool>::sse_decode(deserializer);
+        let mut var_perServing = <Vec<String>>::sse_decode(deserializer);
+        let mut var_wholeRecipe = <Vec<String>>::sse_decode(deserializer);
+        let mut var_perServingInputs = <Vec<String>>::sse_decode(deserializer);
+        let mut var_wholeRecipeInputs = <Vec<String>>::sse_decode(deserializer);
+        let mut var_servings = <Option<String>>::sse_decode(deserializer);
+        let mut var_scaledServings = <Option<String>>::sse_decode(deserializer);
+        let mut var_portionLabel = <Option<String>>::sse_decode(deserializer);
+        let mut var_summary = <String>::sse_decode(deserializer);
+        let mut var_kcal = <Option<String>>::sse_decode(deserializer);
+        let mut var_inputDigest = <String>::sse_decode(deserializer);
+        return crate::api::NutritionPresentation {
+            source: var_source,
+            source_label: var_sourceLabel,
+            stale_reason: var_staleReason,
+            has_per_serving: var_hasPerServing,
+            has_whole_recipe: var_hasWholeRecipe,
+            per_serving: var_perServing,
+            whole_recipe: var_wholeRecipe,
+            per_serving_inputs: var_perServingInputs,
+            whole_recipe_inputs: var_wholeRecipeInputs,
+            servings: var_servings,
+            scaled_servings: var_scaledServings,
+            portion_label: var_portionLabel,
+            summary: var_summary,
+            kcal: var_kcal,
+            input_digest: var_inputDigest,
+        };
+    }
+}
+
 impl SseDecode for Option<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4352,6 +4874,17 @@ impl SseDecode for Option<crate::api::DuplicateChoice> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::DuplicateChoice>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::Nutrition> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::Nutrition>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -4503,6 +5036,7 @@ impl SseDecode for crate::api::RecipeFields {
         let mut var_notes = <String>::sse_decode(deserializer);
         let mut var_ingredients = <Vec<crate::api::Ingredient>>::sse_decode(deserializer);
         let mut var_steps = <Vec<String>>::sse_decode(deserializer);
+        let mut var_nutrition = <Option<crate::api::Nutrition>>::sse_decode(deserializer);
         return crate::api::RecipeFields {
             title: var_title,
             description: var_description,
@@ -4515,6 +5049,7 @@ impl SseDecode for crate::api::RecipeFields {
             notes: var_notes,
             ingredients: var_ingredients,
             steps: var_steps,
+            nutrition: var_nutrition,
         };
     }
 }
@@ -4563,12 +5098,14 @@ impl SseDecode for crate::api::RestoreReport {
         let mut var_updated = <u32>::sse_decode(deserializer);
         let mut var_skipped = <u32>::sse_decode(deserializer);
         let mut var_conflicts = <Vec<String>>::sse_decode(deserializer);
+        let mut var_preservedNutrition = <Vec<String>>::sse_decode(deserializer);
         return crate::api::RestoreReport {
             shopping_setup: var_shoppingSetup,
             added: var_added,
             updated: var_updated,
             skipped: var_skipped,
             conflicts: var_conflicts,
+            preserved_nutrition: var_preservedNutrition,
         };
     }
 }
@@ -4927,94 +5464,118 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         18 => wire__crate__api__CoreSession_preview_restore_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__CoreSession_preview_shopping_removal_impl(
+        19 => wire__crate__api__CoreSession_preview_restore_with_nutrition_choice_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__CoreSession_recover_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__CoreSession_remove_shopping_recipe_impl(
+        20 => wire__crate__api__CoreSession_preview_shopping_removal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => {
+        21 => wire__crate__api__CoreSession_recover_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__CoreSession_remove_shopping_recipe_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        23 => {
             wire__crate__api__CoreSession_resolve_conflict_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__CoreSession_restore_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__CoreSession_rolling_snapshot_bytes_impl(
+        24 => wire__crate__api__CoreSession_restore_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__CoreSession_rolling_snapshot_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__CoreSession_rolling_snapshot_maintenance_impl(
+        26 => wire__crate__api__CoreSession_rolling_snapshot_maintenance_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => {
+        27 => wire__crate__api__CoreSession_rolling_snapshot_restore_bytes_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        28 => {
             wire__crate__api__CoreSession_rolling_snapshots_impl(port, ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__CoreSession_save_impl(port, ptr, rust_vec_len, data_len),
-        28 => {
+        29 => wire__crate__api__CoreSession_save_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__CoreSession_save_preserving_fields_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        31 => {
             wire__crate__api__CoreSession_shopping_recipes_impl(port, ptr, rust_vec_len, data_len)
         }
-        29 => wire__crate__api__CoreSession_snapshot_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__CoreSession_sync_configure_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__CoreSession_sync_dismiss_pairing_notice_impl(
+        32 => wire__crate__api__CoreSession_snapshot_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__CoreSession_sync_configure_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__CoreSession_sync_dismiss_pairing_notice_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__CoreSession_sync_forget_impl(port, ptr, rust_vec_len, data_len),
-        33 => {
+        35 => wire__crate__api__CoreSession_sync_forget_impl(port, ptr, rust_vec_len, data_len),
+        36 => {
             wire__crate__api__CoreSession_sync_host_active_impl(port, ptr, rust_vec_len, data_len)
         }
-        34 => wire__crate__api__CoreSession_sync_invitation_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__CoreSession_sync_now_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__CoreSession_sync_pair_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__CoreSession_sync_pairing_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__CoreSession_sync_status_impl(port, ptr, rust_vec_len, data_len),
-        39 => {
+        37 => wire__crate__api__CoreSession_sync_invitation_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__CoreSession_sync_now_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__CoreSession_sync_pair_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__CoreSession_sync_pairing_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__CoreSession_sync_status_impl(port, ptr, rust_vec_len, data_len),
+        42 => {
             wire__crate__api__CoreSession_undo_library_names_impl(port, ptr, rust_vec_len, data_len)
         }
-        40 => wire__crate__api__CoreSession_undo_shopping_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__Operation_default_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__ProviderTask_accept_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__ProviderTask_new_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__ProviderTask_request_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__ProviderTask_review_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__ProviderTask_set_effort_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__ProviderTask_validation_problem_impl(
+        43 => wire__crate__api__CoreSession_undo_shopping_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__Operation_default_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__ProviderTask_accept_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__ProviderTask_new_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__ProviderTask_request_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__ProviderTask_review_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__ProviderTask_set_effort_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__ProviderTask_validation_problem_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__ProviderTask_warnings_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__RestorePreview_generation_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__RestorePreview_report_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__ai_copy_prompt_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__ai_json_prompt_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__ai_review_default_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__export_text_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__format_ingredient_amounts_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__inspect_page_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__page_ai_context_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__page_readable_text_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__parse_amount_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__parse_editor_fields_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__parse_ingredient_paste_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__parse_text_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__scale_recipe_view_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__smart_create_candidate_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__split_recipe_text_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__subscribe_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__ProviderTask_warnings_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__RestorePreview_generation_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__RestorePreview_report_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__ai_copy_prompt_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__ai_json_prompt_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__ai_review_default_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__apply_nutrition_edit_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__backup_nutrition_issues_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__export_text_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__format_ingredient_amounts_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__has_usable_site_nutrition_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__inspect_page_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__nutrition_presentation_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__nutrition_share_line_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__page_ai_context_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__page_readable_text_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__parse_amount_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__parse_editor_fields_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__parse_ingredient_paste_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__parse_text_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__scale_recipe_view_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__smart_create_candidate_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__split_recipe_text_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__subscribe_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__validate_recipe_fields_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5027,8 +5588,8 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        41 => wire__crate__api__Operation_cancel_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__Operation_new_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__Operation_cancel_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__Operation_new_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5179,6 +5740,28 @@ impl flutter_rust_bridge::IntoDart for crate::api::Amount {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Amount {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::Amount> for crate::api::Amount {
     fn into_into_dart(self) -> crate::api::Amount {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::BackupNutritionIssue {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.recipe_id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::BackupNutritionIssue
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::BackupNutritionIssue>
+    for crate::api::BackupNutritionIssue
+{
+    fn into_into_dart(self) -> crate::api::BackupNutritionIssue {
         self
     }
 }
@@ -5493,6 +6076,69 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::Measure> for crate::api::Meas
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Nutrition {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.version.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
+            self.basis.into_into_dart().into_dart(),
+            self.servings.into_into_dart().into_dart(),
+            self.kcal.into_into_dart().into_dart(),
+            self.protein_g.into_into_dart().into_dart(),
+            self.carbs_g.into_into_dart().into_dart(),
+            self.fat_g.into_into_dart().into_dart(),
+            self.fiber_g.into_into_dart().into_dart(),
+            self.sodium_mg.into_into_dart().into_dart(),
+            self.portion_label.into_into_dart().into_dart(),
+            self.input_digest.into_into_dart().into_dart(),
+            self.model.into_into_dart().into_dart(),
+            self.thinking.into_into_dart().into_dart(),
+            self.estimated_at.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Nutrition {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Nutrition> for crate::api::Nutrition {
+    fn into_into_dart(self) -> crate::api::Nutrition {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::NutritionPresentation {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source.into_into_dart().into_dart(),
+            self.source_label.into_into_dart().into_dart(),
+            self.stale_reason.into_into_dart().into_dart(),
+            self.has_per_serving.into_into_dart().into_dart(),
+            self.has_whole_recipe.into_into_dart().into_dart(),
+            self.per_serving.into_into_dart().into_dart(),
+            self.whole_recipe.into_into_dart().into_dart(),
+            self.per_serving_inputs.into_into_dart().into_dart(),
+            self.whole_recipe_inputs.into_into_dart().into_dart(),
+            self.servings.into_into_dart().into_dart(),
+            self.scaled_servings.into_into_dart().into_dart(),
+            self.portion_label.into_into_dart().into_dart(),
+            self.summary.into_into_dart().into_dart(),
+            self.kcal.into_into_dart().into_dart(),
+            self.input_digest.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::NutritionPresentation
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::NutritionPresentation>
+    for crate::api::NutritionPresentation
+{
+    fn into_into_dart(self) -> crate::api::NutritionPresentation {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::PastedIngredient {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5634,6 +6280,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::RecipeFields {
             self.notes.into_into_dart().into_dart(),
             self.ingredients.into_into_dart().into_dart(),
             self.steps.into_into_dart().into_dart(),
+            self.nutrition.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5681,6 +6328,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::RestoreReport {
             self.updated.into_into_dart().into_dart(),
             self.skipped.into_into_dart().into_dart(),
             self.conflicts.into_into_dart().into_dart(),
+            self.preserved_nutrition.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6158,6 +6806,15 @@ impl SseEncode for crate::api::Amount {
     }
 }
 
+impl SseEncode for crate::api::BackupNutritionIssue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.recipe_id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
 impl SseEncode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6350,6 +7007,16 @@ impl SseEncode for Vec<String> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::BackupNutritionIssue> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::BackupNutritionIssue>::sse_encode(item, serializer);
         }
     }
 }
@@ -6561,6 +7228,48 @@ impl SseEncode for crate::api::Measure {
     }
 }
 
+impl SseEncode for crate::api::Nutrition {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.version, serializer);
+        <String>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.basis, serializer);
+        <Option<String>>::sse_encode(self.servings, serializer);
+        <Option<u64>>::sse_encode(self.kcal, serializer);
+        <Option<u64>>::sse_encode(self.protein_g, serializer);
+        <Option<u64>>::sse_encode(self.carbs_g, serializer);
+        <Option<u64>>::sse_encode(self.fat_g, serializer);
+        <Option<u64>>::sse_encode(self.fiber_g, serializer);
+        <Option<u64>>::sse_encode(self.sodium_mg, serializer);
+        <Option<String>>::sse_encode(self.portion_label, serializer);
+        <String>::sse_encode(self.input_digest, serializer);
+        <Option<String>>::sse_encode(self.model, serializer);
+        <Option<String>>::sse_encode(self.thinking, serializer);
+        <Option<String>>::sse_encode(self.estimated_at, serializer);
+    }
+}
+
+impl SseEncode for crate::api::NutritionPresentation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.source_label, serializer);
+        <String>::sse_encode(self.stale_reason, serializer);
+        <bool>::sse_encode(self.has_per_serving, serializer);
+        <bool>::sse_encode(self.has_whole_recipe, serializer);
+        <Vec<String>>::sse_encode(self.per_serving, serializer);
+        <Vec<String>>::sse_encode(self.whole_recipe, serializer);
+        <Vec<String>>::sse_encode(self.per_serving_inputs, serializer);
+        <Vec<String>>::sse_encode(self.whole_recipe_inputs, serializer);
+        <Option<String>>::sse_encode(self.servings, serializer);
+        <Option<String>>::sse_encode(self.scaled_servings, serializer);
+        <Option<String>>::sse_encode(self.portion_label, serializer);
+        <String>::sse_encode(self.summary, serializer);
+        <Option<String>>::sse_encode(self.kcal, serializer);
+        <String>::sse_encode(self.input_digest, serializer);
+    }
+}
+
 impl SseEncode for Option<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6617,6 +7326,16 @@ impl SseEncode for Option<crate::api::DuplicateChoice> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::DuplicateChoice>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::Nutrition> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::Nutrition>::sse_encode(value, serializer);
         }
     }
 }
@@ -6738,6 +7457,7 @@ impl SseEncode for crate::api::RecipeFields {
         <String>::sse_encode(self.notes, serializer);
         <Vec<crate::api::Ingredient>>::sse_encode(self.ingredients, serializer);
         <Vec<String>>::sse_encode(self.steps, serializer);
+        <Option<crate::api::Nutrition>>::sse_encode(self.nutrition, serializer);
     }
 }
 
@@ -6769,6 +7489,7 @@ impl SseEncode for crate::api::RestoreReport {
         <u32>::sse_encode(self.updated, serializer);
         <u32>::sse_encode(self.skipped, serializer);
         <Vec<String>>::sse_encode(self.conflicts, serializer);
+        <Vec<String>>::sse_encode(self.preserved_nutrition, serializer);
     }
 }
 

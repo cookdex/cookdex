@@ -187,7 +187,7 @@ void main() {
       tester.widget<TextField>(customField).controller!.text,
       'synthetic-create-model',
     );
-    await tap('Reset to recommended');
+    await tap('Reset to default');
     expect(find.text('High thinking'), findsOneWidget);
     expect(prefs.createPreferences.photoModel, 'synthetic-create-model');
     await tap('Cancel');
@@ -345,7 +345,9 @@ void main() {
       expect(prefs.createPreferences.servings, 98);
       await tap('Photo recognition');
       await tap('Gemini 3.5 Flash-Lite');
-      expect(find.text('Gemini 3.1 Pro preview (paid key)'), findsWidgets);
+      expect(find.textContaining('Gemini 3.1 Pro'), findsNothing);
+      expect(find.textContaining('Gemini 3.8 Flash'), findsNothing);
+      expect(find.text('Custom model ID').hitTestable(), findsOneWidget);
       expect(find.text('Gemini 4 Argon (paid key)'), findsNothing);
       await tap('Gemini 4 Hydrogen');
       await tap('High thinking');
@@ -359,7 +361,7 @@ void main() {
       );
       expect(prefs.createPreferences.recipeThinking, 'high');
       await tap('Photo recognition');
-      await tap('Reset to recommended');
+      await tap('Reset to default');
       expect(prefs.createPreferences.photoModel, 'gemini-4-hydrogen');
       await tap('Save');
       expect(prefs.createPreferences.photoModel, 'gemini-3.5-flash-lite');

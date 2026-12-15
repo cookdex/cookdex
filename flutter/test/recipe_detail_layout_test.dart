@@ -12,14 +12,17 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-Recipe _recipe({String source = 'https://example.com/garden-soup'}) => Recipe(
+Recipe _recipe({
+  String source = 'https://example.com/garden-soup',
+  String title = 'Garden soup',
+}) => Recipe(
   id: 'layout-fixture',
   favorite: false,
   createdAt: '2026-01-01',
   updatedAt: '2026-01-02',
   revision: 1,
   fields: RecipeFields(
-    title: 'Garden soup',
+    title: title,
     description: 'A warming bowl with plenty of vegetables.',
     servings: '4 bowls',
     prepTime: '10 min',
@@ -380,11 +383,113 @@ void main() {
     expect(edit.hitTestable(), findsOneWidget);
   });
 
-  testWidgets('detail grows ingredients then steps beside the rail', (
+  for (final scale in [1.0, 1.3, 2.0]) {
+    for (final title in ['Soup', 'Garden\nsoup']) {
+      testWidgets('Steps shares the first baseline of "$title" at $scale', (
+        tester,
+      ) async {
+        final cook = await _mount(
+          tester,
+          const Size(1108, 699),
+          scale: scale,
+          railWidth: 80,
+          recipe: _recipe(title: title),
+        );
+        final name = find.descendant(
+          of: _overview(),
+          matching: find.text(title),
+        );
+        final steps = find.text('Steps');
+        final badge = find.widgetWithText(AnimatedContainer, '1');
+        double baseline(Finder text) {
+          final box = tester.renderObject<RenderBox>(text);
+          return tester.getTopLeft(text).dy +
+              box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
+        }
+
+        expect(baseline(steps), closeTo(baseline(name), .001));
+        final x = tester.getTopLeft(_directions()).dx;
+        expect(tester.getTopLeft(steps).dx, x + 8);
+        expect(tester.getTopLeft(badge).dx, x + 8);
+        expect(
+          tester.getTopLeft(badge).dy - tester.getBottomLeft(steps).dy,
+          closeTo(22, .001),
+        );
+        cook.toggle();
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(steps).dx, tester.getTopLeft(badge).dx);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('phone keeps its single pane and flush Steps heading', (
     tester,
   ) async {
-    const railWidth = 120.0;
+    final cook = await _mount(tester, const Size(390, 844));
+    for (final active in [false, true]) {
+      if (active) {
+        cook.toggle();
+        await tester.pumpAndSettle();
+      }
+      expect(find.byKey(const Key('recipe-pane-divider')), findsNothing);
+      expect(_overview(), findsNothing);
+      expect(_directions(), findsNothing);
+      expect(
+        find.byKey(const PageStorageKey('recipe-layout-fixture')),
+        findsOneWidget,
+      );
+      expect(tester.getTopLeft(find.text('Steps')).dx, 16);
+      expect(
+        tester.getTopLeft(find.widgetWithText(AnimatedContainer, '1')).dx,
+        24,
+      );
+    }
+  });
+
+  testWidgets('fixed divider fades from the toolbar to the window edge', (
+    tester,
+  ) async {
+    final cook = await _mount(tester, const Size(984, 617), railWidth: 80);
+    final line = find.byKey(const Key('recipe-pane-divider'));
+    final rect = tester.getRect(line);
+    expect(rect.width, 1);
+    expect(
+      rect.top,
+      tester.getBottomLeft(find.byKey(const Key('recipe-toolbar'))).dy,
+    );
+    expect(rect.bottom, 617);
+    final box = tester.widget<DecoratedBox>(
+      find.descendant(of: line, matching: find.byType(DecoratedBox)),
+    );
+    final gradient =
+        (box.decoration as BoxDecoration).gradient! as LinearGradient;
+    final color = Theme.of(tester.element(line)).colorScheme.outlineVariant;
+    expect(gradient.begin, Alignment.topCenter);
+    expect(gradient.end, Alignment.bottomCenter);
+    expect(gradient.stops, [
+      0.0,
+      140 / rect.height,
+      1 - 120 / rect.height,
+      1.0,
+    ]);
+    expect(gradient.colors, [
+      for (final a in [0.0, .4, .4, 0.0]) color.withValues(alpha: a),
+    ]);
+    cook.toggle();
+    await tester.pumpAndSettle();
+    for (final pane in [_overview(), _directions()]) {
+      tester.widget<SingleChildScrollView>(pane).controller!.jumpTo(200);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(line), rect);
+    }
+  });
+
+  testWidgets('detail uses 42% after the rail, capped at 420', (tester) async {
+    const railWidth = 80.0;
     await _mount(tester, const Size(839, 760), railWidth: railWidth);
+    final line = find.byKey(const Key('recipe-pane-divider'));
+    expect(line, findsNothing);
     expect(find.byKey(const Key('recipe-overview-pane')), findsNothing);
     expect(
       find.byKey(const PageStorageKey('recipe-layout-fixture')),
@@ -395,27 +500,32 @@ void main() {
     Rect directionsRect() =>
         tester.getRect(find.byKey(const Key('recipe-readable-directions')));
     void expectGutterAndAlignment() {
-      expect(directionsRect().left - overviewRect().right, 24);
-      expect(tester.getTopLeft(find.text('Steps')).dx, directionsRect().left);
+      expect(directionsRect().left - overviewRect().right, closeTo(24, .001));
+      expect(
+        tester.getCenter(line).dx,
+        closeTo(overviewRect().right + 12, .001),
+      );
+      expect(
+        tester.getTopLeft(find.text('Steps')).dx,
+        directionsRect().left + 8,
+      );
       expect(tester.widget<AnimatedOpacity>(_barTitleOpacity()).opacity, 0);
       expect(tester.takeException(), isNull);
     }
 
-    await _resize(tester, 840);
-    expect(overviewRect().width, 364);
-    expect(overviewRect().left, railWidth + 16);
-    expect(directionsRect().width, 300);
-    expectGutterAndAlignment();
-    await _resize(tester, 896);
-    expect(overviewRect().width, 420);
-    expect(directionsRect().width, 300);
-    expect(overviewRect().left, railWidth + 16);
-    expectGutterAndAlignment();
-    await _resize(tester, 956);
-    expect(overviewRect().width, 420);
-    expect(directionsRect().width, 360);
-    expect(overviewRect().left, railWidth + 16);
-    expectGutterAndAlignment();
+    for (final (width, expected) in [
+      (840.0, 319.2),
+      (984.0, 379.68),
+      (1080.0, 420.0),
+      (1108.0, 420.0),
+      (1280.0, 420.0),
+    ]) {
+      await _resize(tester, width);
+      expect(overviewRect().width, closeTo(expected, .001));
+      expect(overviewRect().left, closeTo(railWidth + 16, .001));
+      expect(directionsRect().right, closeTo(width - 16, .001));
+      expectGutterAndAlignment();
+    }
 
     await _resize(tester, 2400);
     final readingCap = directionsRect().width;

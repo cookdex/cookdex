@@ -6,9 +6,19 @@ Android Kotlin adapters provide local platform integrations, permissions, secure
 
 ## Interchange
 
-The recipe schema and SQLite layout use version 2. Sync uses protocol 5. Both devices must update from 1.9.0 to sync again. Their existing pairing carries over. Recipe IDs survive backup, restore and sync. ZIPs contain per-recipe JSON and optional local shopping category setup. Schema 1 and schema 2 backups remain readable. Snapshots use the same ZIP format. Shopping rows and credentials are not included in recipe backups. Shared recipes use readable Text v1; earlier text exports still import.
+In 1.11, recipes use schema 3, SQLite uses layout 3 and sync uses protocol 6. All devices moving from 1.10.5 must update to sync again. Pairings carry over. Before upgrading a layout 2 database, cookdex verifies and retains a local backup that includes history and unresolved conflicts. Older versions refuse to open the upgraded database.
 
-The immutable synthetic fixtures in `flutter/rust/core/tests/fixtures/compatibility` exercise every released format. The core validator is the authority for all recipe ingress. Database files are local and must never be copied between running apps as a sync mechanism.
+Recipe IDs survive ZIP restore and sync. Recipe ZIPs and snapshots store schema 2 recipe data with a separate nutrition extension and optional local shopping category setup. Earlier ZIPs and snapshots still restore. Version 1.10.5 reads new ones without nutrition. Shopping rows and credentials stay outside recipe ZIPs. Readable Text v1 also carries optional nutrition. Earlier text exports still import.
+
+Android phone backups use version 2. Version 1.11 restores both versions 1 and 2. Version 1.10.5 refuses version 2. Phone backups can include shopping rows and selected settings. They omit Gemini keys, pairings, timers and Sous Chef preferences.
+
+## Optional features
+
+Nutrition belongs to the recipe revision. Estimates combine a bundled food table with Gemini responses. The app can also keep site values or numbers entered offline. Timers run locally on each device. Android schedules alarms and Windows handles them while the app is open. Sous Chef keeps conversations and prepared photos in memory. Saving a reviewed edit uses normal recipe storage and sync.
+
+## Compatibility checks
+
+Synthetic fixtures in `flutter/rust/core/tests/fixtures/compatibility` exercise earlier recipe ZIP and text formats. Native phone backup tests generate synthetic archives. The core validator is the authority for all recipe ingress. Database files are local and must never be copied between running apps as a sync mechanism.
 
 ## Sync and identity
 

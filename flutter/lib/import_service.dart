@@ -58,6 +58,13 @@ class ImportCancelled implements Exception {
   String toString() => 'Import cancelled.';
 }
 
+// The native credentials category also covers unavailable models. Preserve
+// the provider's specific key rejection for the YouTube fallback decision.
+class _RejectedGeminiKey extends ServiceError {
+  _RejectedGeminiKey(ServiceError error)
+    : super(code: error.code, message: error.message);
+}
+
 enum ImportPhase {
   readingText('Reading the text…'),
   readingPage('Reading the page…'),
@@ -232,7 +239,10 @@ class NativeImportService
         late final ProviderOutput output;
         try {
           output = await task.accept(status: reply.status, bytes: reply.bytes);
-        } on ServiceError {
+        } on ServiceError catch (error) {
+          if (geminiInvalidKeyResponse(reply.status, reply.bytes)) {
+            throw _RejectedGeminiKey(error);
+          }
           final capability = geminiCapabilityMessage(
             reply.status,
             reply.bytes,
@@ -323,8 +333,74 @@ class NativeImportService
         ].join('\n'),
         ingredients: f.ingredients,
         steps: f.steps,
+        nutrition: f.nutrition,
       ),
     );
+  }
+
+  Future<Candidate> _copySiteNutrition(
+    Candidate candidate,
+    ImportPage page,
+    String source,
+    int epoch,
+  ) async {
+    try {
+      final parsed = await inspectPage(html: page.html, url: source);
+      _check(epoch);
+      String title(String value) =>
+          value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+      final matches = parsed.candidates
+          .where(
+            (node) =>
+                title(node.recipe.fields.title) ==
+                title(candidate.recipe.fields.title),
+          )
+          .toList();
+      if (matches.length != 1 ||
+          matches.single.recipe.fields.nutrition == null) {
+        return candidate;
+      }
+      final recipe = candidate.recipe;
+      final f = recipe.fields;
+      final fields = RecipeFields(
+        title: f.title,
+        description: f.description,
+        servings: f.servings,
+        prepTime: f.prepTime,
+        cookTime: f.cookTime,
+        totalTime: f.totalTime,
+        source: f.source,
+        tags: f.tags,
+        notes: f.notes,
+        ingredients: f.ingredients,
+        steps: f.steps,
+        // Keep the source ingredient digest: changed extraction stays stale.
+        nutrition: matches.single.recipe.fields.nutrition,
+      );
+      await parseEditorFields(
+        fields: fields,
+        amountInputs: List<String?>.filled(f.ingredients.length, null),
+      );
+      _check(epoch);
+      return Candidate(
+        recipe: Recipe(
+          id: recipe.id,
+          favorite: recipe.favorite,
+          createdAt: recipe.createdAt,
+          updatedAt: recipe.updatedAt,
+          revision: recipe.revision,
+          fields: fields,
+        ),
+        warnings: {...candidate.warnings, ...matches.single.warnings}.toList(),
+        ingredientSources: candidate.ingredientSources,
+        aiReview: candidate.aiReview,
+      );
+    } on ImportCancelled {
+      rethrow;
+    } catch (_) {
+      // Optional site data must not discard an otherwise readable extraction.
+      return candidate;
+    }
   }
 
   Future<ImportDiscovery> _basicText(
@@ -534,6 +610,9 @@ class NativeImportService
       }
     } on ImportCancelled {
       rethrow;
+    } on _RejectedGeminiKey {
+      _check(epoch);
+      throw const VideoImportProblem(youtubeKeyRejected, retryable: true);
     } on Exception {
       _check(epoch);
     } on StateError {
@@ -603,8 +682,10 @@ class NativeImportService
             (reply) {
               if (reply.status != 200) {
                 throw VideoImportProblem(
-                  reply.status == 401 || reply.status == 403
-                      ? 'Gemini couldn’t authorize this request. Check your Gemini key.'
+                  reply.status == 401 ||
+                          reply.status == 403 ||
+                          geminiInvalidKeyResponse(reply.status, reply.bytes)
+                      ? youtubeKeyRejected
                       : 'Gemini couldn’t read the video description. Try again.',
                   retryable: true,
                 );
@@ -825,9 +906,13 @@ class NativeImportService
         epoch,
         onPhase: onPhase,
       ) as ProviderOutput_Recipe;
-      final candidate = _candidate(
+      var candidate = _candidate(
         _source(output.field0, source, sharedLink: sharedVideo?.toString()),
       );
+      if (page != null) {
+        candidate = await _copySiteNutrition(candidate, page, source, epoch);
+        _check(epoch);
+      }
       if ((sharedVideo != null || page == null) &&
           (candidate.recipe.fields.ingredients.isEmpty ||
               candidate.recipe.fields.steps.isEmpty)) {

@@ -8,10 +8,16 @@
 #include <atomic>
 #include <mutex>
 #include <functional>
+#include <string>
+
+// Native-only credential access for the independent Sous Chef transport.
+// No method channel exposes this value to Dart.
+std::string ReadGeminiKeyForSousChef();
 
 class SmartChannel {
  public:
-  SmartChannel(flutter::BinaryMessenger* messenger, HWND window);
+  SmartChannel(flutter::BinaryMessenger* messenger, HWND window,
+      const char* channel_name = "com.sylph.cookdex.dev/import");
   ~SmartChannel();
   static constexpr UINT kReply = WM_APP + 91;
   static void Reply(LPARAM value);

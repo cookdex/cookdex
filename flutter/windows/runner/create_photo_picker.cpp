@@ -5,6 +5,7 @@
 #include <vmr9.h>
 #include <shobjidl.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
@@ -184,7 +185,7 @@ IRandomAccessStream CameraStream(const std::vector<uint8_t>& bmp) {
   return stream;
 }
 
-std::vector<uint8_t> Prepare(const IRandomAccessStream& input) {
+std::vector<uint8_t> Prepare(const IRandomAccessStream& input, uint32_t edge = kLongestEdge) {
   if (!input.Size() || input.Size() > kMaxBytes) throw hresult_error(E_INVALIDARG);
   const auto decoder = BitmapDecoder::CreateAsync(input).get();
   const auto width = decoder.PixelWidth(), height = decoder.PixelHeight();
@@ -192,9 +193,9 @@ std::vector<uint8_t> Prepare(const IRandomAccessStream& input) {
     throw hresult_error(E_INVALIDARG);
   BitmapTransform transform;
   const auto longest = std::max(width, height);
-  if (longest > kLongestEdge) {
-    transform.ScaledWidth(std::max(1U, static_cast<uint32_t>(static_cast<uint64_t>(width) * kLongestEdge / longest)));
-    transform.ScaledHeight(std::max(1U, static_cast<uint32_t>(static_cast<uint64_t>(height) * kLongestEdge / longest)));
+  if (longest > edge) {
+    transform.ScaledWidth(std::max(1U, static_cast<uint32_t>(static_cast<uint64_t>(width) * edge / longest)));
+    transform.ScaledHeight(std::max(1U, static_cast<uint32_t>(static_cast<uint64_t>(height) * edge / longest)));
   }
   const auto bitmap = decoder.GetSoftwareBitmapAsync(
       BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, transform,
@@ -213,6 +214,19 @@ std::vector<uint8_t> Prepare(const IRandomAccessStream& input) {
   return bytes;
 }
 }  // namespace
+
+std::function<flutter::EncodableValue()> ReadSousChefClipboardPhoto() {
+  using namespace winrt::Windows::ApplicationModel::DataTransfer;
+  const auto view = Clipboard::GetContent();
+  if (!view.Contains(StandardDataFormats::Bitmap())) return [] { return Value(); };
+  return [view] {
+    init_apartment(apartment_type::multi_threaded);
+    struct Apartment { ~Apartment() { uninit_apartment(); } } apartment;
+    const auto reference = view.GetBitmapAsync().get();
+    const auto stream = reference.OpenReadAsync().get();
+    return Value(Prepare(stream, 1600));
+  };
+}
 
 CreatePhotoSelection ChooseCreatePhotos(HWND owner, bool camera, int limit) {
   if (!camera) return ChooseFiles(owner, limit);

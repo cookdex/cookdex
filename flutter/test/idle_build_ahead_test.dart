@@ -3,6 +3,7 @@ import 'package:cookdex/local_preferences.dart';
 import 'package:cookdex/recipe_store.dart';
 import 'package:cookdex/ui/recipe_grid.dart';
 import 'package:cookdex/ui/recipes_screen.dart';
+import 'package:cookdex/ui/pixel_scroll.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,44 @@ class _RowState extends State<_Row> {
 }
 
 void main() {
+  testWidgets('content shrink can correct a scrolled position during layout', (
+    tester,
+  ) async {
+    final controller = PixelScrollController();
+    final rows = ValueNotifier(50);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<int>(
+            valueListenable: rows,
+            builder: (context, count, _) => IdleBuildAhead(
+              allRows: true,
+              controller: controller,
+              builder: (context, cache) => ListView.builder(
+                controller: controller,
+                physics: const BouncingScrollPhysics(),
+                scrollCacheExtent: ScrollCacheExtent.pixels(cache),
+                itemCount: count,
+                itemExtent: 60,
+                itemBuilder: (_, index) => Text('Item $index'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    rows.value = 10;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(controller.offset, closeTo(controller.position.maxScrollExtent, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    rows.dispose();
+  });
+
   testWidgets('navigation pause cancels queued preparation and can resume', (
     tester,
   ) async {

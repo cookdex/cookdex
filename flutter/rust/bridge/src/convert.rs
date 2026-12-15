@@ -2,6 +2,72 @@
 use crate::api::*;
 use cookdex_core::{recipe as r, services as s, shopping};
 use std::sync::Mutex;
+impl From<r::nutrition::Nutrition> for Nutrition {
+    fn from(n: r::nutrition::Nutrition) -> Self {
+        Self {
+            version: n.v,
+            source: match n.source {
+                r::nutrition::Source::Site => "site",
+                r::nutrition::Source::Ai => "ai",
+                r::nutrition::Source::Cook => "cook",
+            }
+            .into(),
+            basis: match n.basis {
+                r::nutrition::Basis::Recipe => "recipe",
+                r::nutrition::Basis::Portion => "portion",
+            }
+            .into(),
+            servings: n.servings,
+            kcal: n.values.kcal,
+            protein_g: n.values.protein_g,
+            carbs_g: n.values.carbs_g,
+            fat_g: n.values.fat_g,
+            fiber_g: n.values.fiber_g,
+            sodium_mg: n.values.sodium_mg,
+            portion_label: n.portion_label,
+            input_digest: n.input_digest,
+            model: n.model,
+            thinking: n.thinking,
+            estimated_at: n.estimated_at,
+        }
+    }
+}
+impl TryFrom<Nutrition> for r::nutrition::Nutrition {
+    type Error = ServiceError;
+    fn try_from(n: Nutrition) -> Result<Self, Self::Error> {
+        let invalid = || ServiceError::from(s::Error::Validation);
+        let result = Self {
+            v: n.version,
+            source: match n.source.as_str() {
+                "site" => r::nutrition::Source::Site,
+                "ai" => r::nutrition::Source::Ai,
+                "cook" => r::nutrition::Source::Cook,
+                _ => return Err(invalid()),
+            },
+            basis: match n.basis.as_str() {
+                "recipe" => r::nutrition::Basis::Recipe,
+                "portion" => r::nutrition::Basis::Portion,
+                _ => return Err(invalid()),
+            },
+            servings: n.servings,
+            values: r::nutrition::Values {
+                kcal: n.kcal,
+                protein_g: n.protein_g,
+                carbs_g: n.carbs_g,
+                fat_g: n.fat_g,
+                fiber_g: n.fiber_g,
+                sodium_mg: n.sodium_mg,
+            },
+            portion_label: n.portion_label,
+            input_digest: n.input_digest,
+            model: n.model,
+            thinking: n.thinking,
+            estimated_at: n.estimated_at,
+        };
+        result.validate().map_err(s::Error::from)?;
+        Ok(result)
+    }
+}
 impl From<s::Error> for ServiceError {
     fn from(e: s::Error) -> Self {
         Self {
@@ -120,6 +186,7 @@ impl TryFrom<Ingredient> for r::Ingredient {
 impl From<r::RecipeContent> for RecipeFields {
     fn from(f: r::RecipeContent) -> Self {
         Self {
+            nutrition: f.nutrition.map(Into::into),
             title: f.title,
             description: f.description,
             servings: f.servings,
@@ -138,6 +205,7 @@ impl TryFrom<RecipeFields> for r::RecipeContent {
     type Error = ServiceError;
     fn try_from(f: RecipeFields) -> Result<Self, Self::Error> {
         let r = Self {
+            nutrition: f.nutrition.map(TryInto::try_into).transpose()?,
             title: f.title,
             description: f.description,
             servings: f.servings,
@@ -174,7 +242,7 @@ impl TryFrom<Recipe> for r::Recipe {
     type Error = ServiceError;
     fn try_from(r: Recipe) -> Result<Self, Self::Error> {
         let r = Self {
-            schema_version: 2,
+            schema_version: 3,
             id: r::RecipeId(r.id),
             content: r.fields.try_into()?,
             favorite: r.favorite,
@@ -281,6 +349,7 @@ impl From<s::RestoreReport> for RestoreReport {
             updated: r.updated,
             skipped: r.skipped,
             conflicts: r.conflicts.into_iter().map(|id| id.0).collect(),
+            preserved_nutrition: r.preserved_nutrition.into_iter().map(|id| id.0).collect(),
         }
     }
 }

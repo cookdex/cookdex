@@ -34,6 +34,7 @@ class _IdleBuildAheadState extends State<IdleBuildAhead> {
   Animation<double>? _route;
   int? _frame;
   bool _visible = true, _scrolling = false, _contact = false;
+  bool _resetAfterLayout = false;
   int _lastBuildUs = 0;
 
   @override
@@ -76,6 +77,28 @@ class _IdleBuildAheadState extends State<IdleBuildAhead> {
   }
 
   void _transition(AnimationStatus _) => _queue();
+
+  void _resetScrollCache() {
+    if (_cache == widget.initialCache) return;
+    // Content can shrink during layout (for example, saving a review). The
+    // resulting ballistic correction dispatches ScrollStart from layout.
+    // Ordinary pointer scrolling still resets the cache immediately.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_resetAfterLayout) return;
+      _resetAfterLayout = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _resetAfterLayout = false;
+        if (!mounted) return;
+        if (_cache != widget.initialCache) {
+          setState(() => _cache = widget.initialCache);
+        }
+        _queue();
+      });
+    } else {
+      setState(() => _cache = widget.initialCache);
+    }
+  }
 
   void _pauseChanged() {
     if (widget.paused?.value == true && _frame != null) {
@@ -166,9 +189,7 @@ class _IdleBuildAheadState extends State<IdleBuildAhead> {
           _metrics = notification.metrics;
           if (notification is ScrollStartNotification) {
             _scrolling = true;
-            if (_cache != widget.initialCache) {
-              setState(() => _cache = widget.initialCache);
-            }
+            _resetScrollCache();
           } else if (notification is ScrollEndNotification) {
             _scrolling = false;
             _queue();

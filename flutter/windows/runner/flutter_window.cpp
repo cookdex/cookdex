@@ -28,6 +28,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  timer_channel_ = std::make_unique<TimerChannel>(flutter_controller_->engine()->messenger(), GetHandle());
   using V = flutter::EncodableValue;
   platform_channel_ = std::make_unique<flutter::MethodChannel<V>>(
       flutter_controller_->engine()->messenger(), "com.sylph.cookdex.dev/platform",
@@ -43,6 +44,8 @@ bool FlutterWindow::OnCreate() {
   });
   export_channel_ = std::make_unique<ExportChannel>(flutter_controller_->engine()->messenger(), GetHandle());
   smart_channel_ = std::make_unique<SmartChannel>(flutter_controller_->engine()->messenger(), GetHandle());
+  nutrition_channel_ = std::make_unique<SmartChannel>(flutter_controller_->engine()->messenger(), GetHandle(), "com.sylph.cookdex.dev/nutrition");
+  sous_chef_channel_ = std::make_unique<SousChefChannel>(flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -58,8 +61,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  timer_channel_ = nullptr;
   platform_channel_ = nullptr;
   smart_channel_ = nullptr;
+  nutrition_channel_ = nullptr;
+  sous_chef_channel_ = nullptr;
   export_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -72,6 +78,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  LRESULT timer_result = 0;
+  if (timer_channel_ && timer_channel_->HandleMessage(message, wparam, lparam, &timer_result)) {
+    return timer_result;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -83,6 +93,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case SousChefChannel::kReply:
+      SousChefChannel::Reply(lparam);
+      return 0;
     case SmartChannel::kReply:
       SmartChannel::Reply(lparam);
       return 0;

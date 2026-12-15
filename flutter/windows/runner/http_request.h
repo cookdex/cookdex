@@ -16,4 +16,6 @@ HttpReply HttpRequest(const wchar_t* host, unsigned short port, bool secure,
                       const wchar_t* path, const std::wstring& headers,
                       const std::vector<uint8_t>& body,
                       const std::function<bool()>& cancelled,
-                      std::chrono::milliseconds deadline = std::chrono::seconds(180));
+                      std::chrono::milliseconds deadline = std::chrono::seconds(180),
+                      const std::function<void(unsigned)>& on_headers = {},
+                      const std::function<void(const char*, size_t)>& on_data = {});

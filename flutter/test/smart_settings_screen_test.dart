@@ -130,9 +130,11 @@ Finder _field(String label) => find.byWidgetPredicate(
 );
 
 Future<void> _tap(WidgetTester tester, String label) async {
-  await tester.ensureVisible(find.text(label).last);
+  final target = find.text(label).last;
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
   await tester.pumpAndSettle();
-  await tester.tap(find.text(label).last);
+  expect(target.hitTestable(), findsOneWidget);
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
@@ -158,8 +160,10 @@ void main() {
       await _pump(tester, service, preferences: prefs);
       expect(
         find.text(
+          'Nutrition estimates use this model for Smart Import, Smart Create '
+          'and Sous Chef, and when you tap Estimate or Re-estimate. '
           'Watching YouTube videos uses Gemini 3.8 Flash. '
-          'This setting does not change it.',
+          'These settings don’t change it.',
         ),
         findsOneWidget,
       );
@@ -201,6 +205,32 @@ void main() {
     expect(tests, 0);
   });
 
+  testWidgets('picker Help opens its section and Back preserves pending choices', (
+    tester,
+  ) async {
+    final service = _Service()..platform.model = 'gemini-3.5-flash-lite';
+    await _pump(tester, service);
+    await _tap(tester, 'Recipe import');
+    await _tap(tester, 'Gemini 3.5 Flash-Lite');
+    await _tap(tester, 'Gemini 4 Hydrogen');
+    await _tap(tester, 'Low thinking');
+    await _tap(tester, 'Medium thinking');
+    await _tap(tester, 'Which should I pick?');
+    expect(find.text(helpTitle), findsOneWidget);
+    expect(find.text(modelHelp.title).hitTestable(), findsOneWidget);
+    expect(find.text(modelHelp.paragraphs.first).hitTestable(), findsOneWidget);
+    expect(find.text(helpSections.first.paragraphs.first), findsNothing);
+    expect(service.platform.saves, 0);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Gemini 4 Hydrogen').hitTestable(), findsOneWidget);
+    expect(find.text('Medium thinking').hitTestable(), findsOneWidget);
+    await _tap(tester, 'Cancel');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(service.platform.saves, 0);
+    expect(find.text('Gemini 3.5 Flash-Lite · Low thinking'), findsOneWidget);
+  });
+
   testWidgets(
     'reset restores Import low thinking and leaves the saved key intact',
     (tester) async {
@@ -209,7 +239,7 @@ void main() {
       expect(_field('Gemini key'), findsNothing);
       await _tap(tester, 'Recipe import');
       expect(find.text('High thinking'), findsOneWidget);
-      await _tap(tester, 'Reset to recommended');
+      await _tap(tester, 'Reset to default');
       expect(find.text('Low thinking'), findsOneWidget);
       expect(find.text('Gemini 3.5 Flash-Lite'), findsOneWidget);
       expect(_field('Model ID'), findsNothing);
@@ -247,7 +277,7 @@ void main() {
       'synthetic-custom-model',
     );
     await tester.enterText(_field('Model ID'), 'cancelled-model');
-    await _tap(tester, 'Reset to recommended');
+    await _tap(tester, 'Reset to default');
     await _tap(tester, 'Cancel');
     expect(service.platform.saves, 1);
     expect(service.platform.model, 'synthetic-custom-model');
@@ -379,7 +409,9 @@ void main() {
     );
     expect(
       find.text(
-        'When you use Smart Import or Smart Create, Google receives what you send, like a link, text or the photos you pick, plus your library’s tag names.',
+        'Smart Import with AI, Smart Create, Sous Chef and nutrition estimates '
+        'send Google what they need, like text, photos, links, a recipe, your chat '
+        'or your library’s tag names. Test key asks Gemini to reply “OK”.',
       ),
       findsOneWidget,
     );
@@ -467,6 +499,9 @@ void main() {
     service.failClear = false;
     await _tap(tester, 'Clear record');
     expect(service.diagnostic, isNull);
+    // Let the earlier failure message dismiss before reopening the bottom row.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await _tap(tester, 'Last Smart Import');
     expect(find.text('No Smart Import has been recorded.'), findsOneWidget);
     expect(find.text('Clear record'), findsNothing);
@@ -524,7 +559,7 @@ void main() {
   ) async {
     await _pump(tester, _Service(), width: 320, textScale: 2);
     await _tap(tester, 'Recipe import');
-    await _tap(tester, 'Reset to recommended');
+    await _tap(tester, 'Reset to default');
     expect(find.text('Low thinking'), findsOneWidget);
     await _tap(tester, 'Cancel');
     for (final label in [

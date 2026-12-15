@@ -13,6 +13,44 @@ List<int> providerError(String message, {String status = 'INVALID_ARGUMENT'}) =>
 void main() {
   const settings = 'Smart Import settings';
 
+  test('invalid-key detection accepts structured 400 reasons and the legacy exact message', () {
+    final error = {
+      'error': {
+        'details': [
+          {'reason': 'API_KEY_INVALID'},
+        ],
+      },
+    };
+    for (final envelope in [
+      error,
+      [error],
+    ]) {
+      final bytes = utf8.encode(jsonEncode(envelope));
+      expect(geminiInvalidKeyResponse(400, bytes), isTrue);
+      for (final status in [200, 401, 403, 429, 500]) {
+        expect(geminiInvalidKeyResponse(status, bytes), isFalse);
+      }
+    }
+    expect(
+      geminiInvalidKeyResponse(400, providerError('API key not valid')),
+      isTrue,
+    );
+  });
+
+  test('unrelated bad requests and malformed payloads keep their ordinary handling', () {
+    for (final bytes in [
+      providerError('API key metadata is not allowed in this field'),
+      providerError('The credential field has an invalid type'),
+      providerError('Unexpected reasoning level'),
+      utf8.encode('{"error":{"details":[{"message":"API_KEY_INVALID"}]}}'),
+      utf8.encode('[{"error":{"message":"API key not valid"}},{}]'),
+      utf8.encode('API_KEY_INVALID'),
+      [0xff],
+    ]) {
+      expect(geminiInvalidKeyResponse(400, bytes), isFalse);
+    }
+  });
+
   test(
     'URL context refusal gives page-specific recovery only for web requests',
     () {

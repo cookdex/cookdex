@@ -9,6 +9,7 @@ import 'camera_permission.dart';
 import 'facelift_motion.dart';
 import 'facelift_tokens.dart';
 import 'navigation_feedback.dart';
+import 'nutrition_panel.dart';
 import 'pixel_scroll.dart';
 import 'smart_action_button.dart';
 import 'smart_create_controls.dart';

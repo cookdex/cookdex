@@ -9,6 +9,7 @@ use std::{collections::HashSet, path::PathBuf};
 fn recipe(id: &str, rows: &[(&str, &str, &str)]) -> Recipe {
     let mut recipe = Recipe::new(
         RecipeContent {
+            nutrition: None,
             title: id.into(),
             description: String::new(),
             servings: "4".into(),

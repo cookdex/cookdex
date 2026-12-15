@@ -12,7 +12,9 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../editor_controller.dart';
 import '../editor_model.dart';
+import '../sous_chef_protocol.dart';
 import '../name_matching.dart';
+import '../nutrition_presentation.dart';
 import '../recipe_store.dart';
 import '../tag_labels.dart';
 import '../youtube_import.dart' show amountGuessNote;
@@ -21,6 +23,7 @@ import 'components.dart';
 import 'facelift_motion.dart';
 import 'feedback.dart';
 import 'navigation_feedback.dart';
+import 'nutrition_editor.dart';
 
 const standardUnits = [
   'tbsp',
@@ -44,10 +47,22 @@ class RecipeEditor extends StatefulWidget {
     this.tagSuggestions = const [],
     this.ingredientSuggestions = const [],
     this.onSmartCreateSaved,
+    this.initialNutritionFocus,
+    this.nutritionPresenter = presentNutrition,
+    this.nutritionEstimateStatus = const NutritionEstimateStatus.idle(),
+    this.onEstimateNutrition,
+    this.onCancelNutrition,
+    this.onRetryNutrition,
+    this.ideaKcal,
   });
   final EditorController controller;
   final List<String> tagSuggestions, ingredientSuggestions;
   final ValueChanged<core.Recipe>? onSmartCreateSaved;
+  final String? initialNutritionFocus;
+  final NutritionPresenter nutritionPresenter;
+  final NutritionEstimateStatus nutritionEstimateStatus;
+  final VoidCallback? onEstimateNutrition, onCancelNutrition, onRetryNutrition;
+  final int? ideaKcal;
   @override
   State<RecipeEditor> createState() => _RecipeEditorState();
 }
@@ -68,6 +83,7 @@ class _RecipeEditorState extends State<RecipeEditor>
   final _sectionKeys = <String, GlobalKey>{};
   final _ingredientLinks = <String, LayerLink>{};
   final _ingredientsHeadingKey = GlobalKey();
+  final _nutritionKey = GlobalKey();
   final _ingredientListKey = GlobalKey<SliverReorderableListState>();
   final _suggestions = _EditorSuggestions();
   final _keyboardVisible = ValueNotifier(false);
@@ -94,6 +110,26 @@ class _RecipeEditorState extends State<RecipeEditor>
       const Duration(milliseconds: 350),
       () => unawaited(_loadUnitSuggestions()),
     );
+    if (widget.initialNutritionFocus != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_revealNutrition());
+      });
+    }
+  }
+
+  Future<void> _revealNutrition() async {
+    // The nutrition section follows lazy ingredient and step slivers. Advance
+    // until it is mounted, then reveal the real section rather than estimating
+    // its offset from a particular screen size.
+    for (var attempt = 0; mounted && attempt < 16; attempt++) {
+      final target = _nutritionKey.currentContext;
+      if (target != null && target.mounted) {
+        await Scrollable.ensureVisible(target, alignment: .04);
+        return;
+      }
+      if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      await WidgetsBinding.instance.endOfFrame;
+    }
   }
 
   Future<void> _loadUnitSuggestions() async {
@@ -412,6 +448,14 @@ class _RecipeEditorState extends State<RecipeEditor>
     String? hint,
     List<String> suggestions = const [],
   }) {
+    final chefLabel = c.sousChef?.marks
+        .where(
+          (mark) =>
+              mark.field == (timeField ? '${key}Time' : key) &&
+              mark.kind != 'removed',
+        )
+        .firstOrNull
+        ?.caption;
     final field = _EditorField(
       key: ValueKey(key),
       label: label,
@@ -423,9 +467,9 @@ class _RecipeEditorState extends State<RecipeEditor>
           ? TextCapitalization.sentences
           : TextCapitalization.none,
       suggestions: suggestions,
-      aiLabel: !timeField && d.aiGuessedFields.contains(key)
-          ? 'AI guess'
-          : null,
+      aiLabel: timeField
+          ? null
+          : chefLabel ?? (d.aiGuessedFields.contains(key) ? 'AI guess' : null),
       onChanged: (s) => _edit(() => change(s)),
     );
     return Padding(
@@ -437,11 +481,12 @@ class _RecipeEditorState extends State<RecipeEditor>
               mainAxisSize: MainAxisSize.min,
               children: [
                 field,
-                if (d.aiGuessedFields.contains('${key}Time'))
+                if (chefLabel != null ||
+                    d.aiGuessedFields.contains('${key}Time'))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 0, 0),
                     child: Text(
-                      'AI guess',
+                      chefLabel ?? 'AI guess',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -1219,6 +1264,16 @@ class _RecipeEditorState extends State<RecipeEditor>
                 );
               },
             ),
+            if (c.sousChefIngredientCaptions[row.id] case final String caption)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 0, 0),
+                child: Text(
+                  caption,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             if (row.aiGuessedAmount && !row.prepNote.contains(amountGuessNote))
               Align(
                 alignment: AlignmentDirectional.centerStart,
@@ -1580,7 +1635,9 @@ class _RecipeEditorState extends State<RecipeEditor>
             (s) => step.text = s,
             multiline: true,
             semanticLabel: 'Step ${index + 1}',
-            aiLabel: step.aiGuess ? 'AI-written' : null,
+            aiLabel:
+                c.sousChefStepCaptions[step.id] ??
+                (step.aiGuess ? 'AI-written' : null),
             editingAction: IconButton(
               tooltip: 'Delete step ${index + 1}',
               onPressed: () => _delete(d.steps, step, 'Step'),
@@ -1661,7 +1718,7 @@ class _RecipeEditorState extends State<RecipeEditor>
                           icon: const Icon(Symbols.arrow_back),
                         ),
                         title: Text(
-                          d.smartCreated
+                          d.smartCreated || c.sousChef != null
                               ? 'Review recipe'
                               : d.imported
                               ? 'Review import'
@@ -1673,8 +1730,9 @@ class _RecipeEditorState extends State<RecipeEditor>
                           TextButton(
                             style: c.saving
                                 ? TextButton.styleFrom(
-                                    disabledForegroundColor:
-                                        Theme.of(context).colorScheme.onSurface,
+                                    disabledForegroundColor: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
                                   )
                                 : null,
                             onPressed:
@@ -1752,7 +1810,78 @@ class _RecipeEditorState extends State<RecipeEditor>
                                                   widget.onSmartCreateSaved ==
                                                       null)
                                                 const LinearProgressIndicator(),
-                                              if (d.smartCreated)
+                                              if (c.sousChef case final review?)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        bottom: 16,
+                                                      ),
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .stretch,
+                                                    children: [
+                                                      ListTile(
+                                                        tileColor:
+                                                            Theme.of(context)
+                                                                .colorScheme
+                                                                .tertiaryContainer,
+                                                        textColor: Theme.of(context)
+                                                            .colorScheme
+                                                            .onTertiaryContainer,
+                                                        iconColor: Theme.of(context)
+                                                            .colorScheme
+                                                            .onTertiaryContainer,
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                16,
+                                                              ),
+                                                        ),
+                                                        leading: const Icon(
+                                                          Symbols.auto_awesome,
+                                                        ),
+                                                        title: Text(
+                                                          '${review.make == SousChefMake.newRecipe ? 'Adapted from' : 'Updating'} ${review.original.fields.title}',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                              ),
+                                                        ),
+                                                        subtitle: Text(
+                                                          '${review.marks.length} changes are marked. ${review.make == SousChefMake.newRecipe ? 'Nothing is saved until you tap Save.' : 'Save replaces the current version.'}',
+                                                        ),
+                                                      ),
+                                                      for (final mark
+                                                          in review.marks.where(
+                                                            (m) =>
+                                                                m.kind ==
+                                                                'removed',
+                                                          ))
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets.fromLTRB(
+                                                                16,
+                                                                8,
+                                                                16,
+                                                                0,
+                                                              ),
+                                                          child: Text(
+                                                            mark.caption,
+                                                            style:
+                                                                Theme.of(
+                                                                      context,
+                                                                    )
+                                                                    .textTheme
+                                                                    .bodySmall,
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                )
+                                              else if (d.smartCreated)
                                                 Padding(
                                                   padding:
                                                       const EdgeInsets.only(
@@ -1786,7 +1915,10 @@ class _RecipeEditorState extends State<RecipeEditor>
                                                     ),
                                                     subtitle: Text(
                                                       [
-                                                        'Check it over before saving. Amounts and times are its best guess.',
+                                                        d.nutrition?.source ==
+                                                                'ai'
+                                                            ? 'Check it over before saving. Amounts, times and nutrition are its best guess.'
+                                                            : 'Check it over before saving. Amounts and times are its best guess.',
                                                         if (d.createWarning !=
                                                             null)
                                                           d.createWarning!,
@@ -1830,12 +1962,14 @@ class _RecipeEditorState extends State<RecipeEditor>
                                                   ),
                                                 ),
                                               if (d.stale)
-                                                const Padding(
+                                                Padding(
                                                   padding: EdgeInsets.only(
                                                     bottom: 12,
                                                   ),
                                                   child: Text(
-                                                    'Original changed. Save this draft as a copy.',
+                                                    c.sousChef != null
+                                                        ? 'The original recipe changed. Return to the chat and build again.'
+                                                        : 'Original changed. Save this draft as a copy.',
                                                   ),
                                                 ),
                                               if (d.error != null)
@@ -1945,7 +2079,23 @@ class _RecipeEditorState extends State<RecipeEditor>
                                                 'servings',
                                                 'Makes',
                                                 () => d.servings,
-                                                (s) => d.servings = s,
+                                                (s) {
+                                                  c.settleNutritionPreview();
+                                                  if (d.nutrition != null &&
+                                                      d.servings != s) {
+                                                    d.nutritionEdit ??=
+                                                        EditableNutrition();
+                                                  }
+                                                  if (d.servings != s &&
+                                                      RegExp(r'^\d+(?:\.\d+)?$')
+                                                          .hasMatch(s.trim())) {
+                                                    d
+                                                            .nutritionEdit
+                                                            ?.servingCount =
+                                                        null;
+                                                  }
+                                                  d.servings = s;
+                                                },
                                                 hint: '4 servings or 12 tortillas',
                                               ),
                                               LayoutBuilder(
@@ -2333,6 +2483,51 @@ class _RecipeEditorState extends State<RecipeEditor>
                                                       () => d.source,
                                                       (s) => d.source = s,
                                                       hint: 'Book, person or link',
+                                                    ),
+                                                    NutritionEditor(
+                                                      key: _nutritionKey,
+                                                      controller: c,
+                                                      presenter: widget
+                                                          .nutritionPresenter,
+                                                      estimateStatus: widget
+                                                          .nutritionEstimateStatus,
+                                                      onEstimate: widget
+                                                          .onEstimateNutrition,
+                                                      onCancel: widget
+                                                          .onCancelNutrition,
+                                                      onRetry: widget
+                                                          .onRetryNutrition,
+                                                      focusServings:
+                                                          widget
+                                                              .initialNutritionFocus ==
+                                                          'servings',
+                                                      ideaKcal: widget.ideaKcal,
+                                                      fieldBuilder:
+                                                          ({
+                                                            required id,
+                                                            required label,
+                                                            required readValue,
+                                                            required onChanged,
+                                                            unit,
+                                                            error,
+                                                            required autofocus,
+                                                          }) => _EditorField(
+                                                            key: ValueKey(id),
+                                                            label: label,
+                                                            readValue:
+                                                                readValue,
+                                                            onChanged:
+                                                                onChanged,
+                                                            multiline: false,
+                                                            numeric: true,
+                                                            suffixText: unit,
+                                                            errorText: error,
+                                                            autofocus:
+                                                                autofocus,
+                                                            hint: unit == null
+                                                                ? null
+                                                                : '',
+                                                          ),
                                                     ),
                                                   ],
                                                 ),
@@ -2804,6 +2999,10 @@ class _EditorField extends StatefulWidget {
     this.hint,
     this.suggestionStrip = false,
     this.textCapitalization = TextCapitalization.none,
+    this.numeric = false,
+    this.suffixText,
+    this.errorText,
+    this.autofocus = false,
   });
   final TextCapitalization textCapitalization;
   final String label;
@@ -2814,6 +3013,8 @@ class _EditorField extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final ValueChanged<String>? onSubmitted, onSelected;
   final bool multiline, timeField, compact, muted, suggestionStrip;
+  final bool numeric, autofocus;
+  final String? suffixText, errorText;
   final String? semanticLabel, aiLabel, hint;
   final List<String> suggestions;
   final List<String> Function()? suggestionProvider;
@@ -2843,6 +3044,11 @@ class _EditorFieldState extends State<_EditorField> {
     super.initState();
     _focus.addListener(_focusChanged);
     _text.addListener(_refresh);
+    if (widget.autofocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _activate(null);
+      });
+    }
   }
 
   @override
@@ -3072,6 +3278,9 @@ class _EditorFieldState extends State<_EditorField> {
         widget.compact != oldWidget.compact ||
         widget.muted != oldWidget.muted ||
         widget.aiLabel != oldWidget.aiLabel ||
+        widget.numeric != oldWidget.numeric ||
+        widget.suffixText != oldWidget.suffixText ||
+        widget.errorText != oldWidget.errorText ||
         widget.value.isEmpty != _text.text.isEmpty ||
         widget.suffix != oldWidget.suffix ||
         (widget.onSubmitted == null) != (oldWidget.onSubmitted == null) ||
@@ -3085,6 +3294,11 @@ class _EditorFieldState extends State<_EditorField> {
       );
     }
     if (_focus.hasFocus) _refresh();
+    if (widget.autofocus && !oldWidget.autofocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _activate(null);
+      });
+    }
   }
 
   @override
@@ -3144,6 +3358,9 @@ class _EditorFieldState extends State<_EditorField> {
             )
           : null,
       suffixIcon: widget.suffix,
+      suffixText: widget.suffixText,
+      errorText: widget.errorText,
+      errorMaxLines: widget.numeric ? 3 : null,
       helperText: widget.aiLabel,
     );
     if (!_activated) {
@@ -3242,11 +3459,13 @@ class _EditorFieldState extends State<_EditorField> {
                 focusNode: _focus,
                 autofocus: false,
                 textCapitalization: widget.textCapitalization,
-                autocorrect: true,
-                enableSuggestions: true,
+                autocorrect: !widget.numeric,
+                enableSuggestions: !widget.numeric,
                 minLines: 1,
                 maxLines: widget.multiline ? null : 1,
-                keyboardType: widget.multiline
+                keyboardType: widget.numeric
+                    ? const TextInputType.numberWithOptions(decimal: true)
+                    : widget.multiline
                     ? TextInputType.multiline
                     : TextInputType.text,
                 textInputAction: widget.multiline

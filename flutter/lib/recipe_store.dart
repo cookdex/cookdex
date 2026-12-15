@@ -13,6 +13,14 @@ class BackupPreview {
   final Object token;
 }
 
+abstract interface class NutritionRestoreRepository {
+  Future<List<core.BackupNutritionIssue>> nutritionIssues(Uint8List bytes);
+  Future<BackupPreview> previewWithoutNutrition(
+    Uint8List bytes,
+    List<String> ids,
+  );
+}
+
 class LibraryChangeResult {
   const LibraryChangeResult(this.snapshot, this.undo, this.count);
   final core.CollectionSnapshot snapshot;
@@ -89,6 +97,15 @@ abstract interface class ImportRecipeRepository {
   );
 }
 
+/// Same revision-checked edit, retaining the exact reviewed field spelling.
+abstract interface class ExactEditorRecipeRepository {
+  Future<core.CollectionSnapshot> savePreservingFields(
+    int generation,
+    core.Recipe? base,
+    core.RecipeFields fields,
+  );
+}
+
 abstract interface class ShoppingRepository {
   Future<core.ShoppingResult> addShopping(
     int generation,
@@ -133,9 +150,11 @@ abstract interface class ScalingRepository {
 /// All recipe operations cross the generated typed bridge; no JSON book mirror.
 class RustRecipeRepository
     implements
+        NutritionRestoreRepository,
         RecipeRepository,
         SnapshotSubscriptionRepository,
         EditorRecipeRepository,
+        ExactEditorRecipeRepository,
         ShoppingRepository,
         ShoppingRemovalRepository,
         ImportRecipeRepository,
@@ -310,6 +329,17 @@ class RustRecipeRepository
     operation: core.Operation(),
   );
   @override
+  Future<core.CollectionSnapshot> savePreservingFields(
+    int generation,
+    core.Recipe? base,
+    core.RecipeFields fields,
+  ) => session.savePreservingFields(
+    generation: generation,
+    base: base,
+    fields: fields,
+    operation: core.Operation(),
+  );
+  @override
   Future<core.CollectionSnapshot> favorite(
     int generation,
     String id,
@@ -327,6 +357,23 @@ class RustRecipeRepository
   Future<BackupPreview> previewRestore(Uint8List bytes) async {
     final preview = await session.previewRestore(
       bytes: bytes,
+      operation: core.Operation(),
+    );
+    return BackupPreview(await preview.report(), preview);
+  }
+
+  @override
+  Future<List<core.BackupNutritionIssue>> nutritionIssues(Uint8List bytes) =>
+      core.backupNutritionIssues(bytes: bytes);
+
+  @override
+  Future<BackupPreview> previewWithoutNutrition(
+    Uint8List bytes,
+    List<String> ids,
+  ) async {
+    final preview = await session.previewRestoreWithNutritionChoice(
+      bytes: bytes,
+      withoutNutrition: ids,
       operation: core.Operation(),
     );
     return BackupPreview(await preview.report(), preview);
@@ -1037,10 +1084,72 @@ class RecipeStore extends ChangeNotifier {
   Future<core.Recipe> saveRecipe({
     core.Recipe? base,
     required core.RecipeFields fields,
+    bool preserveText = false,
+  }) => _mutate(
+    () => _saveRecipe(base: base, fields: fields, preserveText: preserveText),
+  );
+
+  Future<core.Recipe?> undoRecipeEdit({
+    required core.Recipe previous,
+    required bool Function(core.Recipe current) matches,
   }) => _mutate(() async {
+    if (conflicts.any((c) => c.recipeId == previous.id)) return null;
+    final current = await repository.detail(previous.id);
+    if (current == null || !matches(current)) return null;
+    return _saveRecipe(
+      base: current,
+      fields: previous.fields,
+      preserveText: true,
+    );
+  });
+
+  /// Check and attach within the ordinary mutation queue. The caller's guard
+  /// includes request inputs, existing nutrition and cancellation. A newer
+  /// unrelated edit is retained by saving against the current recipe.
+  Future<core.Recipe?> saveNutrition({
+    required String recipeId,
+    required core.Nutrition nutrition,
+    required bool Function(core.Recipe) matches,
+    void Function(core.Recipe before, core.Recipe saved)? onSaved,
+  }) => _mutate(() async {
+    if (conflicts.any((conflict) => conflict.recipeId == recipeId)) return null;
+    final current = await repository.detail(recipeId);
+    if (current == null || !matches(current)) return null;
+    final f = current.fields;
+    final saved = await _saveRecipe(
+      base: current,
+      preserveText: repository is ExactEditorRecipeRepository,
+      fields: core.RecipeFields(
+        title: f.title,
+        description: f.description,
+        servings: f.servings,
+        prepTime: f.prepTime,
+        cookTime: f.cookTime,
+        totalTime: f.totalTime,
+        source: f.source,
+        tags: f.tags,
+        notes: f.notes,
+        ingredients: f.ingredients,
+        steps: f.steps,
+        nutrition: nutrition,
+      ),
+    );
+    // Publish ownership before the next queued edit or Undo can inspect it.
+    onSaved?.call(current, saved);
+    return saved;
+  });
+
+  Future<core.Recipe> _saveRecipe({
+    core.Recipe? base,
+    required core.RecipeFields fields,
+    bool preserveText = false,
+  }) async {
     final editor = repository as EditorRecipeRepository;
     final beforeIds = summaries.map((r) => r.id).toSet();
-    final snapshot = await editor.save(generation, base, fields);
+    final snapshot = preserveText
+        ? await (repository as ExactEditorRecipeRepository)
+              .savePreservingFields(generation, base, fields)
+        : await editor.save(generation, base, fields);
     final summary = base == null
         ? snapshot.summaries.singleWhere((r) => !beforeIds.contains(r.id))
         : snapshot.summaries.singleWhere((r) => r.id == base.id);
@@ -1060,9 +1169,21 @@ class RecipeStore extends ChangeNotifier {
     error = null;
     notifyListeners();
     return saved;
-  });
+  }
+
   Future<BackupPreview> previewRestore(Uint8List bytes) =>
       repository.previewRestore(bytes);
+  Future<List<core.BackupNutritionIssue>> nutritionIssues(Uint8List bytes) =>
+      repository is NutritionRestoreRepository
+      ? (repository as NutritionRestoreRepository).nutritionIssues(bytes)
+      : Future.value(const []);
+  Future<BackupPreview> previewWithoutNutrition(
+    Uint8List bytes,
+    List<String> ids,
+  ) => (repository as NutritionRestoreRepository).previewWithoutNutrition(
+    bytes,
+    ids,
+  );
   Future<core.Recipe> importRecipe({
     required int generation,
     required core.RecipeFields fields,

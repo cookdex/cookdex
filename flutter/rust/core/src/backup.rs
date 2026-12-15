@@ -1,11 +1,15 @@
 //! Recipe ZIP interchange with optional device-local shopping setup (schema 1 input, schema 2 output). Never extracts paths to disk.
+use crate::recipe::nutrition::{MAX_BYTES as MAX_NUTRITION_BYTES, Nutrition};
 use crate::recipe::{MAX_COLLECTION_BYTES, MAX_ITEMS, Recipe};
 use crate::services::{Error, Result};
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, io::Read};
 
 pub const MAX_SETUP_BYTES: usize = 4 * 1024 * 1024;
 const SETUP_ENTRY: &str = ".cookdex-shopping.json";
 const SOURCE_COMMENT: &[u8] = b"cookdex-source-v1\0";
+const NUTRITION_ID: usize = 0xC04E;
+const NUTRITION_MAGIC: &[u8] = b"cookdex-nutrition-v1\0";
 pub const MAX_ZIP_BYTES: usize = MAX_COLLECTION_BYTES + MAX_ITEMS * 286 + 22 + MAX_SETUP_BYTES;
 fn bad() -> Error {
     Error::InvalidZip
@@ -40,16 +44,135 @@ pub fn validate_collection(recipes: &[Recipe]) -> Result<()> {
     let mut ids = HashSet::new();
     let mut size = br#"{"schemaVersion":1,"recipes":[],"shopping":[],"deletedRecipes":[]}"#.len()
         + recipes.len().saturating_sub(1);
+    let mut carrier_size = 0;
+    let has_nutrition = recipes.iter().any(|r| r.content.nutrition.is_some());
     for recipe in recipes {
         if !id_ok(&recipe.id.0) || !ids.insert(&recipe.id.0) {
             return Err(Error::InvalidData);
         }
         size += recipe.to_json()?.len();
-        if size > MAX_COLLECTION_BYTES {
+        if has_nutrition {
+            let (body, comment, extra) = projection(recipe)?;
+            carrier_size += body.len() + comment.len() + extra.len();
+        }
+        if size > MAX_COLLECTION_BYTES || (has_nutrition && carrier_size > MAX_COLLECTION_BYTES) {
             return Err(Error::Limit);
         }
     }
     Ok(())
+}
+
+fn nutrition_binding(body: &[u8], comment: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut digest = Sha256::new();
+    digest.update(NUTRITION_MAGIC);
+    digest.update(((body.len() + 1 + comment.len()) as u32).to_le_bytes());
+    digest.update(body);
+    digest.update([0]);
+    digest.update(comment);
+    digest.update(payload);
+    digest.finalize().to_vec()
+}
+fn projection(recipe: &Recipe) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    recipe.validate()?;
+    let mut legacy = recipe.clone();
+    legacy.schema_version = 2;
+    legacy.content.nutrition = None;
+    let mut comment = Vec::new();
+    if !legacy.content.source.is_empty()
+        && !crate::recipe::model::safe_source(&legacy.content.source)
+    {
+        let source = std::mem::take(&mut legacy.content.source);
+        comment.extend_from_slice(SOURCE_COMMENT);
+        comment.extend_from_slice(&crc32fast::hash(source.as_bytes()).to_le_bytes());
+        comment.extend_from_slice(source.as_bytes());
+    }
+    let body = legacy.to_json()?;
+    let mut extra = Vec::new();
+    if let Some(nutrition) = &recipe.content.nutrition {
+        let payload = serde_json::to_vec(nutrition).map_err(|_| Error::InvalidData)?;
+        let length = NUTRITION_MAGIC.len() + 32 + payload.len();
+        extra.extend_from_slice(&(NUTRITION_ID as u16).to_le_bytes());
+        extra.extend_from_slice(&(length as u16).to_le_bytes());
+        extra.extend_from_slice(NUTRITION_MAGIC);
+        extra.extend(nutrition_binding(&body, &comment, &payload));
+        extra.extend(payload);
+    }
+    Ok((body, comment, extra))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NutritionIssue {
+    pub recipe_id: String,
+    pub message: String,
+}
+pub struct NutritionPreview {
+    pub recipes: Vec<Recipe>,
+    pub shopping_setup: Option<crate::shopping_categories::Setup>,
+    pub issues: Vec<NutritionIssue>,
+}
+impl NutritionPreview {
+    /// Every affected recipe must be deliberately selected. This cannot strip
+    /// valid nutrition or silently accept a newly discovered decoding problem.
+    pub fn accept_without_nutrition(
+        self,
+        ids: &[String],
+    ) -> Result<(Vec<Recipe>, Option<crate::shopping_categories::Setup>)> {
+        let requested: HashSet<_> = ids.iter().map(String::as_str).collect();
+        let affected: HashSet<_> = self.issues.iter().map(|i| i.recipe_id.as_str()).collect();
+        if requested.len() != ids.len() || requested != affected {
+            return Err(Error::InvalidData);
+        };
+        Ok((self.recipes, self.shopping_setup))
+    }
+}
+fn nutrition_field(extra: &[u8]) -> Result<Option<&[u8]>> {
+    let mut at = 0;
+    let mut found = None;
+    while at < extra.len() {
+        if extra.len() - at < 4 {
+            break;
+        }
+        let id = u16_at(extra, at)?;
+        let len = u16_at(extra, at + 2)?;
+        let Some(payload) = extra.get(at + 4..at + 4 + len) else {
+            if id == NUTRITION_ID {
+                return Err(Error::InvalidData);
+            };
+            break;
+        };
+        if id == NUTRITION_ID {
+            if found.is_some() {
+                return Err(Error::InvalidData);
+            };
+            found = Some(payload);
+        }
+        at += 4 + len;
+    }
+    Ok(found)
+}
+fn decode_nutrition(
+    body: &[u8],
+    comment: &[u8],
+    extra: &[u8],
+    local: &[u8],
+) -> Result<Option<Nutrition>> {
+    if nutrition_field(local)?.is_some() {
+        return Err(Error::InvalidData);
+    };
+    let Some(field) = nutrition_field(extra)? else {
+        return Ok(None);
+    };
+    if field.len() > NUTRITION_MAGIC.len() + 32 + MAX_NUTRITION_BYTES {
+        return Err(Error::Limit);
+    };
+    let raw = field
+        .strip_prefix(NUTRITION_MAGIC)
+        .ok_or(Error::InvalidData)?;
+    let (digest, payload) = raw.split_at_checked(32).ok_or(Error::InvalidData)?;
+    if digest != nutrition_binding(body, comment, payload) {
+        return Err(Error::InvalidData);
+    };
+    Ok(Some(Nutrition::from_json(payload)?))
 }
 fn put16(b: &mut [u8], p: usize, n: usize) {
     b[p..p + 2].copy_from_slice(&(n as u16).to_le_bytes());
@@ -68,20 +191,8 @@ pub fn write_with_setup(
     let mut entries = recipes
         .iter()
         .map(|r| {
-            let mut comment = Vec::new();
-            let body = if !r.content.source.is_empty()
-                && !crate::recipe::model::safe_source(&r.content.source)
-            {
-                let mut legacy = r.clone();
-                let source = std::mem::take(&mut legacy.content.source);
-                comment.extend_from_slice(SOURCE_COMMENT);
-                comment.extend_from_slice(&crc32fast::hash(source.as_bytes()).to_le_bytes());
-                comment.extend_from_slice(source.as_bytes());
-                legacy.to_json()?
-            } else {
-                r.to_json()?
-            };
-            Ok((format!("{}.json", r.id.0), body, comment))
+            let (body, comment, extra) = projection(r)?;
+            Ok((format!("{}.json", r.id.0), body, comment, extra))
         })
         .collect::<Result<Vec<_>>>()?;
     if let Some(setup) = setup {
@@ -90,11 +201,20 @@ pub fn write_with_setup(
         if data.len() > MAX_SETUP_BYTES {
             return Err(Error::Limit);
         }
-        entries.push((SETUP_ENTRY.into(), data, Vec::new()));
+        entries.push((SETUP_ENTRY.into(), data, Vec::new(), Vec::new()));
     }
+    if recipes.iter().any(|r| r.content.nutrition.is_some())
+        && entries
+            .iter()
+            .map(|(_, d, c, e)| d.len() + c.len() + e.len())
+            .sum::<usize>()
+            > MAX_COLLECTION_BYTES
+    {
+        return Err(Error::Limit);
+    };
     let mut out = vec![];
     let mut directory = vec![];
-    for (name, data, comment) in &entries {
+    for (name, data, comment, extra) in &entries {
         let crc = crc32fast::hash(&data) as usize;
         let mut local = vec![0; 30];
         put32(&mut local, 0, 0x04034b50);
@@ -113,6 +233,7 @@ pub fn write_with_setup(
         put32(&mut central, 20, data.len());
         put32(&mut central, 24, data.len());
         put16(&mut central, 28, name.len());
+        put16(&mut central, 30, extra.len());
         put16(&mut central, 32, comment.len());
         put32(&mut central, 42, out.len());
         out.extend(local);
@@ -120,6 +241,7 @@ pub fn write_with_setup(
         out.extend(data);
         directory.extend(central);
         directory.extend(name.as_bytes());
+        directory.extend_from_slice(extra);
         directory.extend_from_slice(comment);
     }
     let mut end = vec![0; 22];
@@ -141,6 +263,10 @@ pub fn read(b: &[u8]) -> Result<Vec<Recipe>> {
 pub fn read_with_setup(
     b: &[u8],
 ) -> Result<(Vec<Recipe>, Option<crate::shopping_categories::Setup>)> {
+    let preview = read_nutrition_preview(b)?;
+    preview.accept_without_nutrition(&[])
+}
+pub fn read_nutrition_preview(b: &[u8]) -> Result<NutritionPreview> {
     if b.len() > MAX_ZIP_BYTES {
         return Err(Error::Limit);
     }
@@ -171,6 +297,9 @@ pub fn read_with_setup(
     let mut names = HashSet::new();
     let mut recipes = vec![];
     let mut setup = None;
+    let mut issues = Vec::new();
+    let mut carrier_size = 0usize;
+    let mut has_nutrition = false;
     for _ in 0..count {
         if p + 46 > end || u32_at(b, p)? != 0x02014b50 {
             return Err(bad());
@@ -205,6 +334,7 @@ pub fn read_with_setup(
             return Err(bad());
         }
         total += len;
+        carrier_size += len + extra + comment;
         if len > MAX_COLLECTION_BYTES || total > MAX_ZIP_BYTES {
             return Err(Error::Limit);
         }
@@ -284,6 +414,29 @@ pub fn read_with_setup(
             if recipe.id.0 != id {
                 return Err(bad());
             }
+            let central_extra = &b[p + 46 + n..p + 46 + n + extra];
+            let source_comment = &b[start..start + comment];
+            let local_extra = &b[offset + 30 + local_n..data_start];
+            match decode_nutrition(&data, source_comment, central_extra, local_extra) {
+                Ok(nutrition) => {
+                    has_nutrition |= nutrition.is_some();
+                    if recipe.content.nutrition.is_some() && nutrition.is_some() {
+                        return Err(Error::InvalidData);
+                    };
+                    if nutrition.is_some() {
+                        recipe.content.nutrition = nutrition;
+                    }
+                    recipe.validate()?;
+                }
+                Err(error) => {
+                    has_nutrition = true;
+                    recipe.content.nutrition = None;
+                    issues.push(NutritionIssue {
+                        recipe_id: id.into(),
+                        message: format!("Nutrition could not be read: {error}"),
+                    });
+                }
+            }
             recipes.push(recipe);
         }
         p += 46 + n + extra + comment;
@@ -296,5 +449,12 @@ pub fn read_with_setup(
         return Err(bad());
     }
     validate_collection(&recipes)?;
-    Ok((recipes, setup))
+    if has_nutrition && carrier_size > MAX_COLLECTION_BYTES {
+        return Err(Error::Limit);
+    };
+    Ok(NutritionPreview {
+        recipes,
+        shopping_setup: setup,
+        issues,
+    })
 }

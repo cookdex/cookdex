@@ -70,6 +70,18 @@ pub fn list(db: &Connection) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 pub fn read(db: &Connection, id: &str) -> Result<Vec<u8>, String> {
+    let bytes = read_bytes(db, id)?;
+    backup::read_with_setup(&bytes).map_err(err)?;
+    Ok(bytes)
+}
+/// Base/structure validation still runs, but recognized nutrition issues may
+/// reach the explicit omission choice. Export continues to use strict `read`.
+pub fn read_for_restore(db: &Connection, id: &str) -> Result<Vec<u8>, String> {
+    let bytes = read_bytes(db, id)?;
+    backup::read_nutrition_preview(&bytes).map_err(err)?;
+    Ok(bytes)
+}
+fn read_bytes(db: &Connection, id: &str) -> Result<Vec<u8>, String> {
     if uuid::Uuid::parse_str(id).is_err() {
         return Err("Unknown snapshot".into());
     }
@@ -81,7 +93,6 @@ pub fn read(db: &Connection, id: &str) -> Result<Vec<u8>, String> {
         return Err("Snapshot exceeds limit".into());
     }
     let bytes = fs::read(directory(db)?.join(id).join("snapshot.zip")).map_err(err)?;
-    backup::read_with_setup(&bytes).map_err(err)?;
     Ok(bytes)
 }
 pub fn repeatedly_failing(db: &Connection) -> bool {
@@ -344,6 +355,46 @@ mod tests {
         assert!(capture(&mut db, 90, "automatic", SIZE_CAP).is_none());
         assert_eq!(list(&db).unwrap().len(), 1);
         assert_eq!(list(&db).unwrap()[0].id, second.id);
+    }
+    #[test]
+    fn damaged_nutrition_snapshot_reaches_choice_but_cannot_export_or_hide_bad_base() {
+        let root = Root::new();
+        let mut db = db(&root);
+        let mut book = fixture();
+        let recipe = Recipe::from_value(&book.recipes[0]).unwrap();
+        let id = recipe.id.0.clone();
+        book.recipes[0]["schemaVersion"] = serde_json::json!(3);
+        book.recipes[0]["nutrition"] = serde_json::json!({
+            "v": 1, "source": "cook", "basis": "recipe", "servings": "4",
+            "values": {"kcal": 1200000, "proteinG": null, "carbsG": null, "fatG": null, "fiberG": null, "sodiumMg": null},
+            "inputDigest": crate::recipe::nutrition::input_digest(&recipe.content.ingredients)
+        });
+        storage::save(&mut db, 0, &book, "seed").unwrap();
+        let entry = capture(&mut db, 0, "automatic", SIZE_CAP).unwrap();
+        let path = directory(&db).unwrap().join(&entry.id).join("snapshot.zip");
+        let mut bytes = fs::read(&path).unwrap();
+        let needle = b"\"kcal\":1200000";
+        let at = bytes
+            .windows(needle.len())
+            .position(|b| b == needle)
+            .unwrap();
+        bytes[at + 7] = b'2';
+        fs::write(&path, &bytes).unwrap();
+        assert!(read(&db, &entry.id).is_err());
+        assert_eq!(read_for_restore(&db, &entry.id).unwrap(), bytes);
+        let preview = backup::read_nutrition_preview(&bytes).unwrap();
+        assert_eq!(preview.issues.len(), 1);
+        assert_eq!(preview.issues[0].recipe_id, id);
+        assert!(preview.accept_without_nutrition(&[]).is_err());
+        assert!(
+            backup::read_nutrition_preview(&bytes)
+                .unwrap()
+                .accept_without_nutrition(&[id])
+                .is_ok()
+        );
+        bytes[0] = b'X';
+        fs::write(&path, &bytes).unwrap();
+        assert!(read_for_restore(&db, &entry.id).is_err());
     }
     #[test]
     fn retention_keeps_seven_daily_and_four_weekly_and_prunes_oldest_for_cap() {

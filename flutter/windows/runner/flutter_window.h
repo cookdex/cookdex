@@ -9,6 +9,8 @@
 #include "win32_window.h"
 #include "export_channel.h"
 #include "smart_channel.h"
+#include "sous_chef_channel.h"
+#include "timer_channel.h"
 #include <flutter/method_channel.h>
 #include <flutter/encodable_value.h>
 
@@ -34,6 +36,9 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<ExportChannel> export_channel_;
   std::unique_ptr<SmartChannel> smart_channel_;
+  std::unique_ptr<SmartChannel> nutrition_channel_;
+  std::unique_ptr<SousChefChannel> sous_chef_channel_;
+  std::unique_ptr<TimerChannel> timer_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> platform_channel_;
 };
 

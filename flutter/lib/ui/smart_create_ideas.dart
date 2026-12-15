@@ -163,15 +163,13 @@ extension _SmartCreateIdeas on _SmartCreateScreenState {
                               _ => 3,
                             }, colors.primary),
                           ),
-                          if (idea.caloriesPerServing case final int calories)
+                          if (open) _tag('Serves ${c.servings}'),
+                          if (!open && idea.caloriesPerServing != null)
                             Semantics(
-                              label: 'About $calories calories per serving',
+                              label:
+                                  'About ${idea.caloriesPerServing} calories per serving',
                               excludeSemantics: true,
-                              child: _tag(
-                                open
-                                    ? '~$calories cal per serving'
-                                    : '~$calories cal',
-                              ),
+                              child: _tag('~${idea.caloriesPerServing} kcal'),
                             ),
                           if (c.savedRecipes.containsKey(idea.title))
                             TweenAnimationBuilder<double>(
@@ -219,6 +217,8 @@ extension _SmartCreateIdeas on _SmartCreateScreenState {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (!writing || open) ...[
+                      _ideaNutrition(idea),
+                      const SizedBox(height: 8),
                       if (idea.dietaryChips.isNotEmpty) ...[
                         Text(
                           idea.dietaryChips.take(3).join(' · '),
@@ -274,6 +274,41 @@ extension _SmartCreateIdeas on _SmartCreateScreenState {
       ),
     );
   }
+
+  Widget _ideaNutrition(CreateIdea idea) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: colors.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Rough estimate per serving',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+        NutritionValues(
+          values:
+              idea.nutritionDisplayValues ??
+              [
+                idea.caloriesPerServing?.toString() ?? '—',
+                '—',
+                '—',
+                '—',
+                '—',
+                '—',
+              ],
+          kcalTilde: true,
+          compact: true,
+        ),
+      ],
+    ),
+  );
 
   Widget _ideaActions(CreateIdea idea) {
     final saved = c.savedRecipes[idea.title];

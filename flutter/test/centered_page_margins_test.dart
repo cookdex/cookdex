@@ -198,7 +198,14 @@ void main() {
                 find.descendant(of: tile, matching: find.byType(ListTile)),
               );
               await tester.pumpAndSettle();
-              expect(find.text(section.paragraphs.first), findsOneWidget);
+              final paragraph = find.byKey(
+                ValueKey('help-paragraph-${section.paragraphs.first}'),
+              );
+              expect(paragraph, findsOneWidget);
+              expect(
+                tester.widget<Semantics>(paragraph).properties.label,
+                section.paragraphs.first,
+              );
               expect(fixture.opened, isEmpty);
             case 'snapshots':
               await tester.ensureVisible(find.text('Export ZIP').first);

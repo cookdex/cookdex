@@ -360,7 +360,7 @@ fn restore_and_sync_preserve_original_recipe_values() {
         .unwrap();
     b.pair(&a);
     let mut expected = recipes.remove(0);
-    expected.schema_version = 2;
+    expected.schema_version = 3;
     assert_eq!(a.recipe(&id), expected);
     assert_eq!(b.recipe(&id), expected);
 }

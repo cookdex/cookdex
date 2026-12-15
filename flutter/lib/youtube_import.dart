@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'gemini_error_messages.dart';
 import 'import_platform.dart';
 import 'import_link_policy.dart';
 import 'import_page_fetcher.dart' show checkedImportUrl;
@@ -17,6 +18,8 @@ const youtubePartialWarning =
 const youtubeDailyLimit =
     'Gemini reached its daily YouTube video limit. Try again tomorrow.';
 const youtubeKeyNeeded = 'Importing from YouTube needs a Gemini API key.';
+const youtubeKeyRejected =
+    'Gemini couldn’t authorize this request. Check your Gemini key.';
 const youtubeUnknownLength =
     'cookdex couldn’t check the length of this YouTube video. The usual watch limit is 15 minutes.';
 const youtubeUnconfirmedVisibility =
@@ -257,6 +260,9 @@ Future<Candidate?> readPartialRecipe(
   String description,
   List<String> ingredientLines,
 ) async {
+  if (geminiInvalidKeyResponse(reply.status, reply.bytes)) {
+    throw const VideoImportProblem(youtubeKeyRejected);
+  }
   if (reply.status != 200) return null;
   final envelope = jsonDecode(utf8.decode(reply.bytes));
   if (envelope is! Map<String, dynamic>) return null;
@@ -467,8 +473,10 @@ String? youtubeResponseProblem(ProviderReply reply) {
       .hasMatch(reason)) {
     return youtubeNotPublic;
   }
-  if (reply.status == 401 || reply.status == 403) {
-    return 'Gemini couldn’t authorize this request. Check your Gemini key.';
+  if (reply.status == 401 ||
+      reply.status == 403 ||
+      geminiInvalidKeyResponse(reply.status, reply.bytes)) {
+    return youtubeKeyRejected;
   }
   return 'Gemini couldn’t watch this YouTube video.';
 }

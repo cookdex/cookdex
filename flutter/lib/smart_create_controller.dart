@@ -10,6 +10,7 @@ import 'import_diagnostics.dart';
 import 'import_platform.dart';
 import 'local_preferences.dart';
 import 'smart_create_protocol.dart';
+import 'smart_create_label_checks.dart';
 import 'src/rust/api.dart';
 export 'smart_create_protocol.dart' show CreateIdea;
 
@@ -21,6 +22,9 @@ class _CreateError implements Exception {
   const _CreateError(this.message);
   final String message;
 }
+
+const _keyRejected =
+    'Google did not accept the key or model. Check your Gemini settings.';
 
 // Google includes generic help links and HTTP status names in its error
 // envelope. Neither one describes why this particular request was refused.
@@ -385,6 +389,9 @@ class SmartCreateController extends ChangeNotifier {
         _check(epoch);
         log.reply(reply.status, reply.bytes);
         if (reply.status < 200 || reply.status >= 300) {
+          if (geminiInvalidKeyResponse(reply.status, reply.bytes)) {
+            throw const _CreateError(_keyRejected);
+          }
           final errorBody = _providerProblem(reply.bytes);
           final paidModel = const {
             'gemini-3.8-flash',
@@ -430,7 +437,7 @@ class SmartCreateController extends ChangeNotifier {
           );
           if (capability != null) throw _CreateError(capability);
           throw _CreateError(switch (reply.status) {
-            401 || 403 => 'Google did not accept the key or model. Check your Gemini settings.',
+            401 || 403 => _keyRejected,
             429 => 'Gemini reached its request limit. Try again later.',
             404 => 'This Gemini model is unavailable. Choose another in Smart Create settings.',
             _ =>
@@ -631,13 +638,19 @@ class SmartCreateController extends ChangeNotifier {
               (j) {
                 suppliedFullBatch =
                     j['ideas'] is List && (j['ideas'] as List).length >= 6;
-                return validateIdeas(
+                final validated = validateIdeas(
                   j,
                   kitchen,
                   previous,
                   checks,
                   limit: count,
                   readySlots: kitchen.moodOnly ? 4 : 4 - ready,
+                  avoidanceText: ideaAvoidanceText,
+                );
+                return applyCreateIdeaLabelChecks(
+                  validated,
+                  kitchen.avoid,
+                  checks,
                 );
               },
               checks: checks,

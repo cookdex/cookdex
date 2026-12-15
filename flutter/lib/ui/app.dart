@@ -8,25 +8,41 @@ import 'retained_screen.dart';
 import 'interaction_idle_scope.dart';
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 import '../app_platform.dart';
 import '../frame_performance_hints.dart';
 import '../interaction_idle.dart';
 import '../app_identity.dart';
 import '../local_preferences.dart';
+import '../sous_chef_protocol.dart';
+import '../sous_chef_controller.dart';
+import '../sous_chef_build.dart';
+import '../sous_chef_gemini.dart';
+import '../sous_chef_photos.dart';
+import 'sous_chef_screen.dart';
+import 'sous_chef_settings_screen.dart';
+import 'sous_chef_camera_screen.dart';
 import 'window_size.dart';
 import '../src/rust/api.dart';
 import 'components.dart';
 import 'feedback.dart';
 import '../cook_controller.dart';
+import '../kitchen_timers.dart';
+import '../timer_audio_settings.dart';
+import 'timer_widgets.dart';
 import '../draft_storage.dart';
 import '../editor_controller.dart';
 import '../editor_model.dart';
 import '../import_controller.dart';
 import '../import_service.dart';
+import '../nutrition_estimator.dart';
+import '../nutrition_coordinator.dart';
+import 'nutrition_panel.dart';
 import 'import_screen.dart';
 import 'text_import_review.dart';
 import '../incoming_share.dart';
@@ -68,6 +84,11 @@ class CookdexApp extends StatefulWidget {
     this.importService,
     this.exportService,
     this.updates,
+    this.timers,
+    this.sousChefModel,
+    this.sousChefPrompts,
+    this.sousChefExporter,
+    this.captureFontFallback,
   });
   final RecipeStore store;
   final AppPlatform platform;
@@ -77,6 +98,15 @@ class CookdexApp extends StatefulWidget {
   final ImportService? importService;
   final ExportService? exportService;
   final UpdateController? updates;
+  final KitchenTimers? timers;
+  final SousChefModel? sousChefModel;
+  final Future<SousChefPrompts>? sousChefPrompts;
+  final Future<String> Function(Recipe)? sousChefExporter;
+
+  /// flutter_tester disables platform font fallback. Host captures can supply
+  /// an explicit equivalent; normal app construction leaves this unset.
+  @visibleForTesting
+  final List<String>? captureFontFallback;
 
   @override
   State<CookdexApp> createState() => _CookdexAppState();
@@ -85,6 +115,16 @@ class CookdexApp extends StatefulWidget {
 class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
   final _motion = isDevelopment ? MotionSettings() : null;
   final _navigator = GlobalKey<NavigatorState>();
+  late final _timers = widget.timers ?? KitchenTimers.memory(automatic: false);
+  late final _timerAudio = widget.platform.isAndroid
+      ? TimerAudioSettings()
+      : null;
+  final _timerAlertQueue = <String>[];
+  final _seenTimerAlerts = <String>{};
+  DialogRoute<void>? _timerAlertRoute;
+  String? _timerAlertId;
+  bool _timerAlertScheduled = false;
+  bool _timerCloseDialogOpen = false;
   final _recipesNavigator = GlobalKey<NavigatorState>();
   final _recipesScreen = GlobalKey<RecipesScreenState>();
   late final ExportService _exports = widget.exportService ?? ExportService();
@@ -110,6 +150,27 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
             widget.store.summaries.expand((r) => r.tags).toSet().toList(),
       );
   SmartCreateController? _createSession;
+  late final _sousChefPrompts =
+      widget.sousChefPrompts ?? SousChefPrompts.load();
+  late final _sousChef = SousChefSessions(
+    store: widget.store,
+    model: widget.sousChefModel ?? GeminiSousChefModel(),
+    prompts: _sousChefPrompts,
+    exporter: widget.sousChefExporter,
+  );
+  late final _nutrition = NutritionCoordinator(
+    store: widget.store,
+    estimator: NutritionEstimator(
+      preferences: widget.store.preferences,
+      platform: _smart.platform is NativeImportPlatform
+          ? NativeImportPlatform(channelName: 'com.sylph.cookdex.dev/nutrition')
+          : _smart.platform,
+    ),
+  );
+  void _nutritionChanged() {
+    if (mounted) setState(() {});
+  }
+
   SmartCreateController get _create => _createSession ??= SmartCreateController(
     platform: _smart.platform,
     local: widget.store.preferences,
@@ -196,7 +257,17 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     final cached = _themeCache[key];
     if (cached != null) return cached;
     if (_themeCache.length >= 6) _themeCache.remove(_themeCache.keys.first);
-    return _themeCache[key] = cookdexTheme(colors: colors, largerBody: wide);
+    var theme = cookdexTheme(colors: colors, largerBody: wide);
+    final fallback = widget.captureFontFallback;
+    if (fallback != null) {
+      theme = theme.copyWith(
+        textTheme: theme.textTheme.apply(fontFamilyFallback: fallback),
+        primaryTextTheme: theme.primaryTextTheme.apply(
+          fontFamilyFallback: fallback,
+        ),
+      );
+    }
+    return _themeCache[key] = theme;
   }
 
   void _updateCookInset() {
@@ -208,6 +279,16 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _timers.addListener(_timersChanged);
+    _timers.onCloseRequested = _confirmTimerClose;
+    _timers.onNotificationOpen = _openNotificationTimer;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _timers.deliverPendingNotification();
+        _timersChanged();
+      }
+    });
+    _nutrition.addListener(_nutritionChanged);
     unawaited(_frameHints.setActive(true));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _updates.afterFirstFrame();
@@ -382,6 +463,9 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _resumed = state == AppLifecycleState.resumed;
+    if (_resumed && _tab == 2) unawaited(_timerAudio?.load());
+    _timers.setForeground(_resumed);
+    if (_resumed) _timersChanged();
     unawaited(_frameHints.setActive(_resumed));
     _updates.setActive(_resumed);
     if (_resumed) {
@@ -394,6 +478,9 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
   }
 
   void _updateVisibility() {
+    if (!_resumed || _obscured || _tab != 2) {
+      unawaited(_timerAudio?.stopPreview());
+    }
     _cook.setShoppingVisible(
       _tab == 1 && widget.store.preferences.shoppingKeepAwake,
     );
@@ -404,46 +491,161 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     );
   }
 
+  Future<bool> _confirmTimerClose() async {
+    final count = _timers.timers
+        .where((timer) => timer.state != KitchenTimerState.done)
+        .length;
+    if (count == 0) return true;
+    final context = _navigator.currentState?.overlay?.context;
+    if (context == null || _timerCloseDialogOpen) return false;
+    _timerCloseDialogOpen = true;
+    try {
+      return await showWindowsTimerCloseDialog(context, count);
+    } finally {
+      _timerCloseDialogOpen = false;
+    }
+  }
+
+  void _openNotificationTimer(String id) {
+    final context = _navigator.currentState?.overlay?.context;
+    final timer = _timers.byId(id);
+    if (context == null || timer == null) return;
+    unawaited(
+      showTimersSheet(
+        context,
+        _timers,
+        currentRecipeId: _selected,
+        currentRecipeName: widget.store.summaries
+            .where((r) => r.id == _selected)
+            .firstOrNull
+            ?.title,
+        focusTimerId: id,
+      ),
+    );
+  }
+
+  void _timersChanged() {
+    if (!mounted) return;
+    final now = _timers.now;
+    for (final timer in _timers.timers) {
+      if (timer.state != KitchenTimerState.done || !timer.isRinging(now)) {
+        continue;
+      }
+      final occurrence =
+          '${timer.id}/${timer.doneAt?.millisecondsSinceEpoch ?? 0}';
+      if (_seenTimerAlerts.add(occurrence)) _timerAlertQueue.add(timer.id);
+    }
+    if (_timerAlertScheduled) return;
+    _timerAlertScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _timerAlertScheduled = false;
+      if (!mounted) return;
+      final shown = _timerAlertId == null ? null : _timers.byId(_timerAlertId!);
+      if (_timerAlertRoute != null && shown?.state != KitchenTimerState.done) {
+        final route = _timerAlertRoute!;
+        _timerAlertRoute = null;
+        _timerAlertId = null;
+        if (route.isActive) route.navigator?.removeRoute(route);
+      }
+      if (!_resumed || _timerAlertRoute != null) return;
+      _timerAlertQueue.removeWhere(
+        (id) => _timers.byId(id)?.state != KitchenTimerState.done,
+      );
+      if (_timerAlertQueue.isEmpty) return;
+      final context = _navigator.currentState?.overlay?.context;
+      if (context == null) return;
+      final timer = _timers.byId(_timerAlertQueue.removeAt(0))!;
+      final route = DialogRoute<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: TimerDoneDialog(
+            timers: _timers,
+            timer: timer,
+            currentRecipeId: _selected,
+          ),
+        ),
+      );
+      _timerAlertRoute = route;
+      _timerAlertId = timer.id;
+      unawaited(
+        _navigator.currentState!.push(route).then((_) {
+          if (!mounted) return;
+          if (identical(_timerAlertRoute, route)) {
+            _timerAlertRoute = null;
+            _timerAlertId = null;
+          }
+          _timersChanged();
+        }),
+      );
+    });
+    if (_resumed) WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   Widget _libraryRecipe(
     BuildContext recipeContext,
     String id, {
     required bool fromIdeas,
-  }) => LibraryRecipePage(
-    store: widget.store,
-    recipeId: id,
-    backTooltip: fromIdeas ? 'Back to ideas' : 'Back to Library',
-    onDestinationSelected: fromIdeas ? _leaveIdeasForTab : null,
-    platform: widget.platform,
-    onActions: (scale) {
-      final recipe = widget.store.summaries
-          .where((r) => r.id == id)
-          .firstOrNull;
-      if (recipe != null) {
-        _recipeActions(
-          recipeContext,
-          recipe,
-          shoppingScale: scale,
-          onDeleted: fromIdeas
-              ? () {
-                  if (recipeContext.mounted &&
-                      ModalRoute.of(recipeContext)?.isCurrent == true) {
-                    Navigator.of(recipeContext).pop();
+    String? backTooltip,
+  }) => ListenableBuilder(
+    listenable: _nutrition,
+    builder: (_, _) => LibraryRecipePage(
+      timers: _timers,
+      store: widget.store,
+      recipeId: id,
+      backTooltip:
+          backTooltip ?? (fromIdeas ? 'Back to ideas' : 'Back to Library'),
+      onDestinationSelected: fromIdeas ? _leaveIdeasForTab : null,
+      platform: widget.platform,
+      onActions: (_) {},
+      onActionsWithContext: (scale, step) {
+        final recipe = widget.store.summaries
+            .where((r) => r.id == id)
+            .firstOrNull;
+        if (recipe != null) {
+          _recipeActions(
+            recipeContext,
+            recipe,
+            insideRecipe: true,
+            shoppingScale: scale,
+            sousChefStep: step,
+            onDeleted: fromIdeas
+                ? () {
+                    if (recipeContext.mounted &&
+                        ModalRoute.of(recipeContext)?.isCurrent == true) {
+                      Navigator.of(recipeContext).pop();
+                    }
                   }
-                }
-              : null,
-          onSelect: () {
-            Navigator.of(
-              recipeContext,
-              rootNavigator: true,
-            ).popUntil((route) => route.isFirst);
-            _recipeAction(recipeContext, id, 'select');
-          },
-        );
-      }
-    },
-    onEdit: () => _openEditor(recipeContext, recipeId: id),
-    onAddToShopping: (scale) =>
-        _recipeAction(recipeContext, id, 'shopping', shoppingScale: scale),
+                : null,
+            onSelect: () {
+              Navigator.of(
+                recipeContext,
+                rootNavigator: true,
+              ).popUntil((route) => route.isFirst);
+              _recipeAction(recipeContext, id, 'select');
+            },
+          );
+        }
+      },
+      onEdit: () => _openEditor(recipeContext, recipeId: id),
+      onEstimateNutrition: () =>
+          _estimateNutrition(recipeContext, recipeId: id),
+      nutritionStatus: _nutrition.status(id),
+      onCancelNutrition: () => _nutrition.cancel(id),
+      onEditNutrition: () => _openEditor(
+        recipeContext,
+        recipeId: id,
+        initialNutritionFocus: 'nutrition',
+      ),
+      onSetNutritionServings: () => _openEditor(
+        recipeContext,
+        recipeId: id,
+        initialNutritionFocus: 'servings',
+      ),
+      onAddToShopping: (scale) =>
+          _recipeAction(recipeContext, id, 'shopping', shoppingScale: scale),
+    ),
   );
 
   Future<void> _pushRecipe(
@@ -497,6 +699,9 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
   }
 
   void _selectTab(int index) {
+    if (index == 2 && (_tab != 2 || _timerAudio?.loadFailed == true)) {
+      unawaited(_timerAudio?.load());
+    }
     final resetGesture = _gestureTab != null || _tabBackProgress != null;
     _gestureTab = null;
     _tabBackProgress = null;
@@ -563,6 +768,8 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     bool smartCreated = false,
     String? createWarning,
     ValueChanged<Recipe>? markCreated,
+    String? initialNutritionFocus,
+    int? ideaKcal,
   }) async {
     if (recipeId != null &&
         widget.store.conflicts.any((c) => c.recipeId == recipeId)) {
@@ -577,6 +784,7 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     if (_openingEditor) return null;
     _openingEditor = true;
     EditorController? controller;
+    NutritionDraftSession? nutritionDraft;
     try {
       Map<String, dynamic>? savedDraft;
       try {
@@ -647,17 +855,58 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
         createWarning: createWarning,
       );
       if (!context.mounted) return null;
-      Widget buildEditor(ValueChanged<Recipe>? onSaved) => RecipeEditor(
-        controller: controller!,
-        onSmartCreateSaved: onSaved,
-        tagSuggestions: widget.store.summaries
-            .expand((r) => r.tags)
-            .toSet()
-            .toList(),
-        ingredientSuggestions: widget.store.summaries
-            .expand((r) => r.ingredients)
-            .toSet()
-            .toList(),
+      BuildContext? reviewContext;
+      nutritionDraft = NutritionDraftSession(
+        controller: controller,
+        coordinator: _nutrition,
+        estimateAfterSave: controller.draft.smartCreated,
+        confirm: (fields, proposed) async {
+          final currentContext = reviewContext;
+          return currentContext != null &&
+              currentContext.mounted &&
+              await _confirmNutrition(currentContext, fields, proposed);
+        },
+      );
+      final draftSession = nutritionDraft;
+      var reviewOpened = false;
+      Widget buildEditor(ValueChanged<Recipe>? onSaved) => Builder(
+        builder: (editorContext) {
+          reviewContext = editorContext;
+          if (!reviewOpened) {
+            reviewOpened = true;
+            if (recovered == null &&
+                imported != null &&
+                !exactTextImport &&
+                !smartCreated) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                unawaited(draftSession.start(automatic: true));
+              });
+            }
+          }
+          return ListenableBuilder(
+            listenable: draftSession,
+            builder: (_, _) => RecipeEditor(
+              controller: controller!,
+              onSmartCreateSaved: onSaved,
+              initialNutritionFocus: initialNutritionFocus,
+              ideaKcal: ideaKcal,
+              nutritionEstimateStatus: draftSession.status,
+              onEstimateNutrition: () =>
+                  _estimateNutrition(editorContext, draft: draftSession),
+              onRetryNutrition: () =>
+                  _estimateNutrition(editorContext, draft: draftSession),
+              onCancelNutrition: draftSession.cancel,
+              tagSuggestions: widget.store.summaries
+                  .expand((r) => r.tags)
+                  .toSet()
+                  .toList(),
+              ingredientSuggestions: widget.store.summaries
+                  .expand((r) => r.ingredients)
+                  .toSet()
+                  .toList(),
+            ),
+          );
+        },
       );
       final editorRoute = smartCreated && recovered == null
           ? smartCreateReviewRoute(
@@ -699,6 +948,7 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
         );
       }
     } finally {
+      nutritionDraft?.dispose();
       controller?.dispose();
       _openingEditor = false;
       _drainShares();
@@ -721,6 +971,73 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     openUrl: widget.platform.openSource,
   );
 
+  Future<bool> _confirmNutrition(
+    BuildContext context,
+    RecipeFields fields,
+    Nutrition proposed,
+  ) async {
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    final current = fields.nutrition;
+    if (current == null || current.source == 'ai') return true;
+    final before = await nutritionPresentation(
+      nutrition: current,
+      ingredients: fields.ingredients,
+      makes: fields.servings,
+      scaleHalfSteps: 2,
+    );
+    final after = await nutritionPresentation(
+      nutrition: proposed,
+      ingredients: fields.ingredients,
+      makes: fields.servings,
+      scaleHalfSteps: 2,
+    );
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    return showNutritionReplaceSheet(
+      context,
+      current: current,
+      currentPresentation: before,
+      proposed: proposed,
+      proposedPresentation: after,
+      source: fields.source,
+    );
+  }
+
+  Future<void> _estimateNutrition(
+    BuildContext context, {
+    String? recipeId,
+    NutritionDraftSession? draft,
+  }) async {
+    try {
+      final settings = await _smart.platform.settings();
+      if (!context.mounted) return;
+      if (!settings.hasKey) {
+        await _openKey(context);
+        return;
+      }
+      if (draft != null) {
+        await draft.start();
+      } else if (recipeId != null) {
+        await _nutrition.estimate(
+          recipeId,
+          confirm: (fields, proposed) =>
+              _confirmNutrition(context, fields, proposed),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        showFeedback(
+          context,
+          'Could not read Gemini settings.',
+          kind: FeedbackKind.error,
+        );
+      }
+    }
+  }
+
   Future<void> _openCreate(BuildContext context) async {
     if (_importOpen) return;
     _importOpen = true;
@@ -742,6 +1059,10 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
                 imported: candidate,
                 smartCreated: true,
                 createWarning: _create.recipeWarning,
+                ideaKcal: _create.ideas
+                    .where((entry) => entry.title == idea)
+                    .firstOrNull
+                    ?.caloriesPerServing,
                 markCreated: (recipe) {
                   if (idea != null) _create.markSaved(idea, recipe.id);
                 },
@@ -977,30 +1298,431 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     int? shoppingScale,
     VoidCallback? onSelect,
     VoidCallback? onDeleted,
-  }) => showRecipeActions(
-    context: context,
-    store: widget.store,
-    recipe: recipe,
-    onDeleted: () {
-      if (!mounted) return;
-      _createSession?.forgetSavedRecipe(recipe.id);
-      if (_selected == recipe.id) _closeRecipe();
-      onDeleted?.call();
-    },
-    onEdit: () => _openEditor(context, recipeId: recipe.id),
-    onAction: (action) async {
-      if (action == 'select' && onSelect != null) {
-        onSelect();
+    bool insideRecipe = false,
+    int? sousChefStep,
+  }) async {
+    var showSousChef = false;
+    if (widget.store.preferences.sousChef.show) {
+      try {
+        showSousChef = (await _smart.platform.settings()).hasKey;
+      } catch (_) {
+        /* Keep ordinary actions available. */
+      }
+    }
+    if (!context.mounted) return;
+    await showRecipeActions(
+      context: context,
+      store: widget.store,
+      recipe: recipe,
+      onSousChef: showSousChef
+          ? () => _openSousChef(
+              context,
+              recipe.id,
+              scale: insideRecipe ? (shoppingScale ?? _cook.scale) : 2,
+              step: !insideRecipe
+                  ? null
+                  : shoppingScale != null
+                  ? sousChefStep
+                  : _cook.active
+                  ? _cook.step
+                  : null,
+            )
+          : null,
+      chatOpen: _sousChef.hasChat(recipe.id),
+      onAddTimer: insideRecipe
+          ? () => showNewTimer(
+              context,
+              _timers,
+              recipeId: recipe.id,
+              recipeName: recipe.title,
+            )
+          : null,
+      onDeleted: () {
+        if (!mounted) return;
+        _createSession?.forgetSavedRecipe(recipe.id);
+        if (_selected == recipe.id) _closeRecipe();
+        onDeleted?.call();
+      },
+      onEdit: () => _openEditor(context, recipeId: recipe.id),
+      onAction: (action) async {
+        if (action == 'select' && onSelect != null) {
+          onSelect();
+        } else {
+          await _recipeAction(
+            context,
+            recipe.id,
+            action,
+            shoppingScale: shoppingScale,
+          );
+        }
+      },
+    );
+  }
+
+  Future<void> _sousChefSettings(BuildContext context) async {
+    final prompts = await _sousChefPrompts;
+    if (!context.mounted) return;
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      cookdexRoute<void>(
+        context,
+        builder: (_) => SousChefSettingsScreen(
+          preferences: widget.store.preferences,
+          service: _smart,
+          onKey: _openKey,
+          prompts: prompts,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSousChef(
+    BuildContext context,
+    String id, {
+    required int scale,
+    int? step,
+  }) async {
+    final recipe = await widget.store.repository.detail(id);
+    if (!context.mounted || recipe == null) return;
+    final session = _sousChef.open(
+      recipe,
+      scaleHalfSteps: scale,
+      stepIndex: step,
+    );
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      cookdexRoute<void>(
+        context,
+        builder: (chatContext) => SousChefScreen(
+          session: session,
+          preferences: widget.store.preferences,
+          onSettings: _sousChefSettings,
+          onPhotos: (c) => _sousChefPhotos(c, session),
+          onPastePhotos: widget.platform.isAndroid
+              ? null
+              : () => _pasteSousChefPhoto(chatContext, session),
+          onBuild: (c, make, {proposal}) =>
+              _buildSousChef(c, session, make, proposal: proposal),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _sousChefPhotos(
+    BuildContext context,
+    SousChefSession session,
+  ) async {
+    if (session.pendingPhotos.length >= 3) {
+      showFeedback(context, 'Up to 3 photos per message');
+      return;
+    }
+    var camera = false;
+    if (widget.platform.isAndroid) {
+      final choice = await showCookdexSheet<bool>(
+        context,
+        child: Builder(
+          builder: (sheet) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Symbols.photo_camera),
+                title: const Text('Camera'),
+                onTap: () => Navigator.pop(sheet, true),
+              ),
+              ListTile(
+                leading: const Icon(Symbols.photo_library),
+                title: const Text('Gallery'),
+                onTap: () => Navigator.pop(sheet, false),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (choice == null || !context.mounted) return;
+      camera = choice;
+    }
+    try {
+      if (camera) {
+        final bytes = await Navigator.of(context).push<Uint8List>(
+          cookdexRoute<Uint8List>(
+            context,
+            builder: (_) => const SousChefCameraScreen(),
+          ),
+        );
+        if (bytes != null && context.mounted) {
+          session.addPhoto(
+            SousChefPhoto(
+              id: 'photo-${DateTime.now().microsecondsSinceEpoch}',
+              bytes: bytes,
+            ),
+          );
+        }
       } else {
-        await _recipeAction(
+        final platform = _smart.platform;
+        final selection = platform is NativeImportPlatform
+            ? await platform.pickCreatePhotos(camera: false, maxCount: 4)
+            : await platform.pickPhotos(camera: false, maxCount: 4);
+        if (!context.mounted) return;
+        if (selection.photos.length + session.pendingPhotos.length > 3) {
+          showFeedback(context, 'Up to 3 photos per message');
+          return;
+        }
+        for (final photo in selection.photos) {
+          final bytes = await prepareSousChefPhoto(photo.jpeg);
+          if (!context.mounted) return;
+          session.addPhoto(SousChefPhoto(id: photo.id, bytes: bytes));
+        }
+        if (selection.errors.isNotEmpty && context.mounted) {
+          showFeedback(
+            context,
+            selection.errors.first,
+            kind: FeedbackKind.error,
+          );
+        }
+      }
+    } catch (_) {
+      if (context.mounted) {
+        showFeedback(
           context,
-          recipe.id,
-          action,
-          shoppingScale: shoppingScale,
+          'Could not open the photo. Try another photo.',
+          kind: FeedbackKind.error,
         );
       }
-    },
-  );
+    }
+  }
+
+  Future<bool> _pasteSousChefPhoto(
+    BuildContext context,
+    SousChefSession session,
+  ) async {
+    try {
+      final raw = await const MethodChannel('com.sylph.cookdex.dev/import')
+          .invokeMethod<Uint8List>('pasteSousChefPhoto');
+      if (raw == null || !context.mounted) return false;
+      if (session.pendingPhotos.length >= 3) {
+        showFeedback(context, 'Up to 3 photos per message');
+        return true;
+      }
+      final bytes = await prepareSousChefPhoto(raw);
+      if (context.mounted) {
+        session.addPhoto(
+          SousChefPhoto(
+            id: 'paste-${DateTime.now().microsecondsSinceEpoch}',
+            bytes: bytes,
+          ),
+        );
+      }
+      return true;
+    } catch (_) {
+      if (context.mounted) {
+        showFeedback(
+          context,
+          'Could not open the photo. Try another photo.',
+          kind: FeedbackKind.error,
+        );
+      }
+      return false;
+    }
+  }
+
+  Future<void> _buildSousChef(
+    BuildContext context,
+    SousChefSession session,
+    SousChefMake make, {
+    SousChefProposal? proposal,
+  }) async {
+    if (_openingEditor || session.busy) return;
+    final cancellation = SousChefCancel();
+    BuildContext? sheetContext;
+    var completed = false;
+    final closed =
+        showCookdexSheet<void>(
+          context,
+          child: Builder(
+            builder: (sheet) {
+              sheetContext = sheet;
+              return SousChefBuildSheet(
+                sourceTitle: session.recipeTitle,
+                make: make,
+                targetTitle: proposal?.suggestedTitle,
+                changes: proposal?.changes ?? const [],
+                onCancel: () => Navigator.pop(sheet),
+              );
+            },
+          ),
+        ).whenComplete(() {
+          if (!completed) cancellation.cancel();
+        });
+    SousChefBuildResult? result;
+    var failed = false;
+    String? transportFailure;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (cancellation.cancelled) return;
+      final request = await session.buildRequest(make, proposal: proposal);
+      if (cancellation.cancelled) return;
+      final output = await session.model.build(request, cancellation);
+      if (cancellation.cancelled) return;
+      result = await validateSousChefBuild(output, request);
+    } catch (error) {
+      failed = !cancellation.cancelled;
+      if (error is SousChefFailure) {
+        transportFailure = sousChefErrorMessage(error);
+      } else if (error is SousChefNothingToChange) {
+        transportFailure = sousChefNothingToChangeMessage;
+      }
+    } finally {
+      completed = true;
+      final sheet = sheetContext;
+      if (!cancellation.cancelled && sheet != null && sheet.mounted) {
+        Navigator.pop(sheet);
+      }
+      await closed;
+    }
+    if (!context.mounted || cancellation.cancelled) return;
+    if (failed || result == null) {
+      showFeedback(
+        context,
+        transportFailure ?? "Couldn't write the recipe. Try again.",
+        kind: FeedbackKind.error,
+      );
+      return;
+    }
+    await _reviewSousChef(context, result);
+  }
+
+  Future<void> _reviewSousChef(
+    BuildContext context,
+    SousChefBuildResult result,
+  ) async {
+    if (_openingEditor) return;
+    _openingEditor = true;
+    EditorController? controller;
+    NutritionDraftSession? nutrition;
+    Recipe? undoBase;
+    final earlyAttachments = <({Recipe before, Recipe saved})>[];
+    bool matchesUndo(Recipe current) =>
+        undoBase != null &&
+        jsonEncode(recipeToJson(current)) ==
+            jsonEncode(recipeToJson(undoBase!));
+    void nutritionSaved(Recipe before, Recipe saved) {
+      if (undoBase == null) {
+        earlyAttachments.add((before: before, saved: saved));
+      } else if (matchesUndo(before)) {
+        undoBase = saved;
+      }
+    }
+
+    try {
+      controller = await EditorController.reviewSousChef(
+        store: widget.store,
+        result: result,
+      );
+      if (!context.mounted) return;
+      BuildContext? reviewContext;
+      nutrition = NutritionDraftSession(
+        controller: controller,
+        coordinator: _nutrition,
+        estimateAfterSave: false,
+        onSaved: nutritionSaved,
+        confirm: (fields, proposed) async =>
+            reviewContext != null &&
+            reviewContext!.mounted &&
+            await _confirmNutrition(reviewContext!, fields, proposed),
+      );
+      final editor = controller, draft = nutrition;
+      final saved = await Navigator.of(context, rootNavigator: true)
+          .push<Recipe>(
+            cookdexRoute<Recipe>(
+              context,
+              builder: (c) {
+                reviewContext = c;
+                return ListenableBuilder(
+                  listenable: draft,
+                  builder: (_, _) => RecipeEditor(
+                    controller: editor,
+                    nutritionEstimateStatus: draft.status,
+                    onEstimateNutrition: () =>
+                        _estimateNutrition(c, draft: draft),
+                    onRetryNutrition: () => _estimateNutrition(c, draft: draft),
+                    onCancelNutrition: draft.cancel,
+                  ),
+                );
+              },
+            ),
+          );
+      if (saved == null || !context.mounted) return;
+      undoBase = saved;
+      for (final attachment in earlyAttachments) {
+        nutritionSaved(attachment.before, attachment.saved);
+      }
+      earlyAttachments.clear();
+      _openingEditor = false;
+      if (widget.store.preferences.estimateNutrition &&
+          !draft.status.pending &&
+          (saved.fields.nutrition == null ||
+              saved.fields.nutrition == result.fields.nutrition) &&
+          (saved.fields.nutrition == null ||
+              saved.fields.nutrition!.source == 'ai')) {
+        unawaited(
+          _nutrition.estimateSavedCreate(saved, onSaved: nutritionSaved),
+        );
+      }
+      var announced = false;
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        cookdexRoute<void>(
+          context,
+          builder: (recipeContext) {
+            if (!announced && result.make == SousChefMake.update) {
+              announced = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!recipeContext.mounted) return;
+                showFeedback(
+                  recipeContext,
+                  '${result.original.fields.title} updated',
+                  onUndo: () async {
+                    try {
+                      final restored = await widget.store.undoRecipeEdit(
+                        previous: result.original,
+                        matches: (current) {
+                          if (!matchesUndo(current)) return false;
+                          _nutrition.cancel(saved.id);
+                          return true;
+                        },
+                      );
+                      if (restored == null && recipeContext.mounted) {
+                        showFeedback(
+                          recipeContext,
+                          'The recipe changed. Could not undo this update.',
+                          kind: FeedbackKind.error,
+                        );
+                      }
+                    } catch (_) {
+                      if (recipeContext.mounted) {
+                        showFeedback(
+                          recipeContext,
+                          'Could not undo this update. Try again.',
+                          kind: FeedbackKind.error,
+                        );
+                      }
+                    }
+                  },
+                );
+              });
+            }
+            return _libraryRecipe(
+              recipeContext,
+              saved.id,
+              fromIdeas: false,
+              backTooltip: 'Back to Sous Chef',
+            );
+          },
+        ),
+      );
+    } finally {
+      nutrition?.dispose();
+      controller?.dispose();
+      _openingEditor = false;
+    }
+  }
 
   Future<void> _recipeAction(
     BuildContext context,
@@ -1167,7 +1889,9 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
             );
           },
           onRestore: (entry) async {
-            final bytes = await _session!.rollingSnapshotBytes(id: entry.id);
+            final bytes = await _session!.rollingSnapshotRestoreBytes(
+              id: entry.id,
+            );
             if (snapshotContext.mounted) {
               await _restore(snapshotContext, snapshotBytes: bytes);
             }
@@ -1215,7 +1939,18 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     try {
       final bytes = snapshotBytes ?? await widget.platform.pickRecipeZip();
       if (bytes == null) return;
-      final preview = await widget.store.previewRestore(bytes);
+      final issues = await widget.store.nutritionIssues(bytes);
+      if (!context.mounted) return;
+      if (issues.isNotEmpty &&
+          !await confirmImportWithoutNutrition(context, issues.length)) {
+        return;
+      }
+      final preview = issues.isEmpty
+          ? await widget.store.previewRestore(bytes)
+          : await widget.store.previewWithoutNutrition(
+              bytes,
+              issues.map((issue) => issue.recipeId).toList(),
+            );
       if (!context.mounted) return;
       final report = preview.report;
       if (!await confirmRestore(context, report)) return;
@@ -1227,6 +1962,7 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
           title: const Text('Recipes restored'),
           content: Text(
             '${restored.added} added · ${restored.updated} updated · ${restored.skipped} skipped'
+            '${restored.preservedNutrition.isEmpty ? '' : '\nExisting nutrition for ${restored.preservedNutrition.length} ${restored.preservedNutrition.length == 1 ? 'recipe' : 'recipes'} kept.'}'
             '${restored.conflicts.isEmpty ? '' : '\n${restored.conflicts.length} ${restored.conflicts.length == 1 ? 'conflict' : 'conflicts'} kept unchanged.'}',
           ),
           actions: [
@@ -1264,6 +2000,13 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _timers.removeListener(_timersChanged);
+    _timers.onCloseRequested = null;
+    _timers.onNotificationOpen = null;
+    if (widget.timers == null) _timers.dispose();
+    _timerAudio?.dispose();
+    _nutrition.removeListener(_nutritionChanged);
+    _nutrition.dispose();
     _frameHints.dispose();
     _cook.removeListener(_updateCookInset);
     _activeTab.removeListener(_updateCookInset);
@@ -1282,6 +2025,7 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
     _settingsScroll.dispose();
     _cook.dispose();
     _createSession?.dispose();
+    _sousChef.dispose();
     super.dispose();
   }
 
@@ -1512,6 +2256,7 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
                 child: RecipeTextScale(
                   factor: widget.store.preferences.recipeTextSize.factor,
                   child: RecipeDetail(
+                    timers: _timers,
                     key: ValueKey(_selected),
                     store: widget.store,
                     recipeId: _selected!,
@@ -1530,10 +2275,24 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
                           .where((r) => r.id == _selected)
                           .firstOrNull;
                       if (recipe != null) {
-                        _recipeActions(context, recipe);
+                        _recipeActions(context, recipe, insideRecipe: true);
                       }
                     },
                     onEdit: () => _openEditor(context, recipeId: _selected),
+                    onEditNutrition: () => _openEditor(
+                      context,
+                      recipeId: _selected,
+                      initialNutritionFocus: 'nutrition',
+                    ),
+                    onSetNutritionServings: () => _openEditor(
+                      context,
+                      recipeId: _selected,
+                      initialNutritionFocus: 'servings',
+                    ),
+                    onEstimateNutrition: () =>
+                        _estimateNutrition(context, recipeId: _selected),
+                    nutritionStatus: _nutrition.status(_selected!),
+                    onCancelNutrition: () => _nutrition.cancel(_selected!),
                     onSource: widget.platform.openSource,
                     onAddToShopping: () =>
                         _recipeAction(context, _selected!, 'shopping'),
@@ -1589,9 +2348,13 @@ class _CookdexAppState extends State<CookdexApp> with WidgetsBindingObserver {
       ),
       onGeminiKey: () => _openKey(context),
       onSmartCreateSettings: () => _createSettings(context),
+      onSousChefSettings: () => _sousChefSettings(context),
       onStaples: () => openStaples(context, store: widget.store),
       shoppingKeepAwake: widget.store.preferences.shoppingKeepAwake,
       onShoppingKeepAwake: widget.store.preferences.setShoppingKeepAwake,
+      stepTimers: widget.store.preferences.stepTimers,
+      onStepTimers: widget.store.preferences.setStepTimers,
+      timerAudio: _timerAudio,
       recipeTextScale: widget.store.preferences.recipeTextSize.factor,
       onRecipeTextScale: (factor) => widget.store.preferences.setRecipeTextSize(
         RecipeTextSize.values.firstWhere((s) => s.factor == factor),

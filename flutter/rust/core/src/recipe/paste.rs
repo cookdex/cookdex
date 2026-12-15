@@ -190,6 +190,7 @@ pub fn parse_recipe_input(text: &str, now: &str) -> Result<ImportCandidates> {
         return Err(error("Paste a recipe first."));
     }
     let mut content = RecipeContent {
+        nutrition: None,
         title: String::new(),
         description: String::new(),
         servings: String::new(),

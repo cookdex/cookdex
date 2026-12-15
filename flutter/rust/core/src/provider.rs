@@ -602,6 +602,12 @@ pub fn status_error(status: u16, bytes: &[u8]) -> Error {
     }
     if status == 400 && bytes.len() <= RESPONSE_LIMIT {
         if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+            // Interactions returns a singleton array for invalid-key HTTP errors.
+            let value = match value.as_array() {
+                Some(items) if items.len() == 1 => &items[0],
+                Some(_) => return Error::Transport,
+                None => &value,
+            };
             if value["error"]["details"]
                 .as_array()
                 .is_some_and(|ds| ds.iter().any(|d| d["reason"] == "API_KEY_INVALID"))

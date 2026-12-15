@@ -207,6 +207,7 @@ class _SmartSettingsScreenState extends State<SmartSettingsScreen> {
       context: context,
       builder: (_) => GeminiModelDialog(
         title: 'Recipe import',
+        openUrl: widget.openUrl,
         model: _model.text,
         thinking: _thinking,
         recommendedModel: SmartImportSettings.recommendedModel,
@@ -220,6 +221,30 @@ class _SmartSettingsScreenState extends State<SmartSettingsScreen> {
       _thinking = result.thinking;
     });
     await _save();
+  }
+
+  Future<void> _editNutritionModel() async {
+    final preferences = widget.preferences;
+    if (_busy || preferences == null) return;
+    final result = await showDialog<GeminiModelSelection>(
+      context: context,
+      builder: (_) => GeminiModelDialog(
+        title: 'Nutrition estimates',
+        openUrl: widget.openUrl,
+        model: preferences.nutritionModel,
+        thinking: preferences.nutritionThinking,
+        recommendedModel: LocalPreferences.recommendedNutritionModel,
+        recommendedThinking: LocalPreferences.recommendedNutritionThinking,
+        useRecommended: preferences.nutritionUsesRecommended,
+      ),
+    );
+    if (!mounted || result == null) return;
+    preferences.setNutritionModel(
+      result.model,
+      result.thinking,
+      useRecommended: result.useRecommended,
+    );
+    setState(() {});
   }
 
   Future<void> _remove() async {
@@ -402,28 +427,72 @@ class _SmartSettingsScreenState extends State<SmartSettingsScreen> {
               if (!widget.keyPage) ...[
                 const SizedBox(height: 16),
                 Text(
+                  'Nutrition',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Card(
+                  child: SwitchListTile(
+                    title: const Text('Estimate nutrition'),
+                    subtitle: const Text(
+                      'Automatically estimate nutrition during Smart Import or after you save a Sous Chef recipe. '
+                      'Uses one extra Gemini request.',
+                    ),
+                    value: widget.preferences?.estimateNutrition ?? true,
+                    onChanged: _busy || widget.preferences == null
+                        ? null
+                        : (value) {
+                            widget.preferences!.setEstimateNutrition(value);
+                            setState(() {});
+                          },
+                  ),
+                ),
+                Text(
+                  'Website nutrition is kept either way. This switch doesn’t affect '
+                  'Smart Create or estimates you ask for.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 20),
+                Text(
                   'Model and thinking',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 Card(
-                  child: ListTile(
-                    title: const Text('Recipe import'),
-                    subtitle: _saved == null
-                        ? null
-                        : Text(
-                            '${CreatePreferences.modelName(_model.text)} · ${CreatePreferences.thinkingName(_thinking)}',
-                          ),
-                    trailing: const Icon(Symbols.edit),
-                    enabled: !_busy && _saved != null,
-                    onTap: _busy || _saved == null ? null : _editModel,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        title: const Text('Recipe import'),
+                        subtitle: _saved == null
+                            ? null
+                            : Text(
+                                '${CreatePreferences.modelName(_model.text)} · ${CreatePreferences.thinkingName(_thinking)}',
+                              ),
+                        trailing: const Icon(Symbols.edit),
+                        enabled: !_busy && _saved != null,
+                        onTap: _busy || _saved == null ? null : _editModel,
+                      ),
+                      const Divider(),
+                      ListTile(
+                        title: const Text('Nutrition estimates'),
+                        subtitle: Text(
+                          '${CreatePreferences.modelName(widget.preferences?.nutritionModel ?? LocalPreferences.recommendedNutritionModel)} · ${CreatePreferences.thinkingName(widget.preferences?.nutritionThinking ?? LocalPreferences.recommendedNutritionThinking)}',
+                        ),
+                        trailing: const Icon(Symbols.edit),
+                        enabled: !_busy && widget.preferences != null,
+                        onTap: _busy || widget.preferences == null
+                            ? null
+                            : _editNutritionModel,
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
               ],
               if (!widget.keyPage)
                 Text(
+                  'Nutrition estimates use this model for Smart Import, Smart Create '
+                  'and Sous Chef, and when you tap Estimate or Re-estimate. '
                   'Watching YouTube videos uses Gemini 3.8 Flash. '
-                  'This setting does not change it.',
+                  'These settings don’t change it.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               if (widget.keyPage) ...[
@@ -466,23 +535,19 @@ class _SmartSettingsScreenState extends State<SmartSettingsScreen> {
               const SizedBox(height: 24),
               if (widget.keyPage) ...[
                 const Text(
-                  'When you use Smart Import or Smart Create, Google receives what you send, like a link, text or the photos you pick, plus your library’s tag names.',
+                  'Smart Import with AI, Smart Create, Sous Chef and nutrition estimates '
+                  'send Google what they need, like text, photos, links, a recipe, your chat '
+                  'or your library’s tag names. Test key asks Gemini to reply “OK”.',
                 ),
                 Wrap(
                   spacing: 8,
                   children: [
                     TextButton.icon(
-                      onPressed: () =>
-                          Navigator.of(context, rootNavigator: true).push<void>(
-                            cookdexRoute<void>(
-                              context,
-                              builder: (_) => HowCookdexWorksScreen(
-                                openDataSection: true,
-                                loadAppInfo: SettingsPlatform().appInfo,
-                                openUrl: widget.openUrl,
-                              ),
-                            ),
-                          ),
+                      onPressed: () => openHelpSection(
+                        context,
+                        dataHelp,
+                        openUrl: widget.openUrl,
+                      ),
                       icon: const Icon(Symbols.help_outline),
                       label: const Text(dataHelpTitle),
                     ),

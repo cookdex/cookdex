@@ -62,11 +62,19 @@ class ExportService {
   ExportService({
     ExportPlatform? platform,
     Future<String> Function(core.Recipe)? exporter,
+    Future<String?> Function(core.Recipe)? nutritionLine,
   }) : platform = platform ?? NativeExportPlatform(),
-       _exporter = exporter ?? ((recipe) => core.exportText(recipe: recipe));
+       _exporter = exporter ?? ((recipe) => core.exportText(recipe: recipe)),
+       _nutritionLine =
+           nutritionLine ??
+           ((recipe) => core.nutritionShareLine(
+             nutrition: recipe.fields.nutrition!,
+             ingredients: recipe.fields.ingredients,
+           ));
 
   final ExportPlatform platform;
   final Future<String> Function(core.Recipe) _exporter;
+  final Future<String?> Function(core.Recipe) _nutritionLine;
   static const maxBytes = 64 * 1024 * 1024;
   static const recipeTextMaxBytes = 5 * 1024 * 1024;
 
@@ -81,10 +89,16 @@ class ExportService {
   }
 
   Future<ExportOutcome> recipe(core.Recipe recipe, ExportAction action) async {
-    final readable = recipeShareText(recipe);
-    final text = action == ExportAction.share || action == ExportAction.copy
+    final readable = await _readableRecipeText([recipe]);
+    var text = action == ExportAction.share || action == ExportAction.copy
         ? readable
-        : await _exporter(recipe);
+        : await _exportRecipe(recipe);
+    if (utf8.encode(text).length > recipeTextMaxBytes &&
+        recipe.fields.nutrition != null) {
+      text = action == ExportAction.share || action == ExportAction.copy
+          ? recipeShareText(recipe)
+          : await _exporter(_withoutNutrition(recipe));
+    }
     if (utf8.encode(text).length > recipeTextMaxBytes) {
       throw StateError('Recipe text exceeds the 5 MiB import limit.');
     }
@@ -101,7 +115,7 @@ class ExportService {
     List<core.Recipe> recipes,
     ExportAction action,
   ) async {
-    final readable = _readableRecipeText(recipes);
+    final readable = await _readableRecipeText(recipes);
     final text = action == ExportAction.share || action == ExportAction.copy
         ? readable
         : await _recipeText(recipes);
@@ -150,9 +164,26 @@ class ExportService {
   Future<ExportOutcome> cookbook(List<core.Recipe> recipes) async => platform
       .save(await _recipeText(recipes), filename: 'cookdex-cookbook.txt');
 
-  String _readableRecipeText(List<core.Recipe> recipes) {
+  Future<String> _readableRecipeText(List<core.Recipe> recipes) async {
     if (recipes.isEmpty) throw StateError('There are no recipes to export.');
-    final text = recipes.map(recipeShareText).join('\n\n────────────\n\n');
+    final blocks = <String>[];
+    for (final recipe in recipes) {
+      String? line;
+      if (recipe.fields.nutrition != null) {
+        try {
+          line = await _nutritionLine(recipe);
+        } catch (_) {
+          /* Share the recipe itself. */
+        }
+      }
+      blocks.add(recipeShareText(recipe, nutritionLine: line));
+    }
+    var text = blocks.join('\n\n────────────\n\n');
+    if (utf8.encode(text).length > recipeTextMaxBytes) {
+      text = recipes
+          .map((r) => recipeShareText(r))
+          .join('\n\n────────────\n\n');
+    }
     if (utf8.encode(text).length > recipeTextMaxBytes) {
       throw StateError('Recipe text exceeds 5 MiB.');
     }
@@ -160,11 +191,29 @@ class ExportService {
   }
 
   Future<String> _recipeText(List<core.Recipe> recipes) async {
+    try {
+      return await _recipeTextInner(recipes);
+    } catch (_) {
+      if (!recipes.any((r) => r.fields.nutrition != null)) rethrow;
+      return _recipeTextInner(recipes.map(_withoutNutrition).toList());
+    }
+  }
+
+  Future<String> _exportRecipe(core.Recipe recipe) async {
+    try {
+      return await _exporter(recipe);
+    } catch (_) {
+      if (recipe.fields.nutrition == null) rethrow;
+      return _exporter(_withoutNutrition(recipe));
+    }
+  }
+
+  Future<String> _recipeTextInner(List<core.Recipe> recipes) async {
     if (recipes.isEmpty) throw StateError('There are no recipes to export.');
     final text = StringBuffer();
     var bytes = 0;
     for (final recipe in recipes) {
-      final value = await _exporter(recipe);
+      final value = await _exportRecipe(recipe);
       bytes += utf8.encode(value).length + (text.isEmpty ? 0 : 2);
       if (bytes > recipeTextMaxBytes) {
         throw StateError('Cookbook text exceeds the 5 MiB import limit.');
@@ -173,6 +222,30 @@ class ExportService {
       text.write(value);
     }
     return text.toString();
+  }
+
+  static core.Recipe _withoutNutrition(core.Recipe recipe) {
+    final f = recipe.fields;
+    return core.Recipe(
+      id: recipe.id,
+      favorite: recipe.favorite,
+      revision: recipe.revision,
+      createdAt: recipe.createdAt,
+      updatedAt: recipe.updatedAt,
+      fields: core.RecipeFields(
+        title: f.title,
+        description: f.description,
+        servings: f.servings,
+        prepTime: f.prepTime,
+        cookTime: f.cookTime,
+        totalTime: f.totalTime,
+        source: f.source,
+        tags: f.tags,
+        notes: f.notes,
+        ingredients: f.ingredients,
+        steps: f.steps,
+      ),
+    );
   }
 
   Future<ExportOutcome> shopping(

@@ -128,6 +128,26 @@ fn seed(service: &Service) {
         serde_json::from_str(include_str!("../tests/native-fixture.json")).unwrap();
     storage::save(&mut lock(&service.db).unwrap(), 0, &book, "synthetic").unwrap();
 }
+fn add_nutrition(service: &Service) {
+    let mut db = lock(&service.db).unwrap();
+    let mut snapshot = storage::load(&mut db).unwrap();
+    let mut recipe =
+        crate::recipe::Recipe::from_json(&serde_json::to_vec(&snapshot.book.recipes[0]).unwrap())
+            .unwrap();
+    recipe.content.nutrition=Some(crate::recipe::nutrition::Nutrition::from_json(&serde_json::to_vec(&json!({
+        "v":1,"source":"ai","basis":"recipe","servings":"4",
+        "values":{"kcal":1200000,"proteinG":48000,"carbsG":160000,"fatG":40000,"fiberG":null,"sodiumMg":0},
+        "inputDigest":crate::recipe::nutrition::input_digest(&recipe.content.ingredients),"model":"fixture-model","thinking":"low","estimatedAt":"2026-12-02T12:00:00Z"
+    })).unwrap()).unwrap());
+    snapshot.book.recipes[0] = serde_json::to_value(recipe).unwrap();
+    storage::save(
+        &mut db,
+        snapshot.generation,
+        &snapshot.book,
+        "nutrition fixture",
+    )
+    .unwrap();
+}
 
 #[test]
 fn invitation_secret_cannot_authenticate_either_direction_before_or_after_expiry() {
@@ -391,11 +411,11 @@ fn protocol_gate_rejects_before_key_lookup_and_backs_off() {
         .unwrap()
         .invite
         .key = "not-a-key".into();
-    for version in [3, 4, 6] {
+    for version in [3, 4, 5, 7] {
         let (address, worker) = listen(&b);
         let mut socket = TcpStream::connect(address).unwrap();
         write_frame(&mut socket, format!("cookdex-sync/{version}").as_bytes()).unwrap();
-        assert_eq!(read_frame(&mut socket, 128).unwrap(), b"cookdex-sync/5");
+        assert_eq!(read_frame(&mut socket, 128).unwrap(), b"cookdex-sync/6");
         assert_eq!(
             worker.join().unwrap().unwrap_err(),
             version_message(version)
@@ -441,7 +461,7 @@ fn protocol_three_wire_refuses_new_hello_without_using_old_key() {
         // known/pending ID, then refuse an unknown value without any Noise call.
         let pair = String::from_utf8(read_frame(&mut socket, 128).unwrap()).unwrap();
         assert_ne!(pair, old_pair);
-        assert_eq!(pair, "cookdex-sync/5");
+        assert_eq!(pair, "cookdex-sync/6");
     });
     assert_eq!(
         a.exchange_at(peer, address, false).unwrap_err(),
@@ -657,7 +677,7 @@ fn old_client_is_refused_before_any_noise_key_is_selected() {
     // v3 writes pairing ID first and expects a Noise reply. v4 responds with a
     // public version marker, then closes. v3's Snow decoder returns an error.
     write_frame(&mut old, invitation.pair.as_bytes()).unwrap();
-    assert_eq!(read_frame(&mut old, 128).unwrap(), b"cookdex-sync/5");
+    assert_eq!(read_frame(&mut old, 128).unwrap(), b"cookdex-sync/6");
     assert_eq!(worker.join().unwrap().unwrap_err(), VERSION_ERROR);
     assert!(lock(&b.runtime).unwrap().pending.is_some());
     assert!(lock(&b.runtime).unwrap().config.peers.is_empty());
@@ -671,7 +691,7 @@ fn upgraded_client_stops_at_protocol_four_greeting_before_identifying() {
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        assert_eq!(read_frame(&mut socket, 128).unwrap(), b"cookdex-sync/5");
+        assert_eq!(read_frame(&mut socket, 128).unwrap(), b"cookdex-sync/6");
         write_frame(&mut socket, b"cookdex-sync/4").unwrap();
         assert!(read_frame(&mut socket, 128).is_err());
     });
@@ -685,53 +705,56 @@ fn upgraded_client_stops_at_protocol_four_greeting_before_identifying() {
 }
 
 #[test]
-fn paired_protocol_four_devices_upgrade_and_exchange_without_pairing_again() {
-    let (a, b) = (service(), service());
-    pair(&a, &b);
-    seed(&a);
-    let upgrade = |s: &Service| {
-        let db = lock(&s.db).unwrap();
-        let mut saved = storage::local(&db, "syncConfig").unwrap().unwrap();
-        saved["protocol"] = json!(4);
-        saved["peers"][0]["acknowledged"] = json!("previous-version-inventory");
-        storage::put_local(&db, "syncConfig", &saved).unwrap();
-        drop(db);
-        let updated = Service::new(s.db.clone()).unwrap();
-        updated.active.store(true, Ordering::SeqCst);
-        let config = &lock(&updated.runtime).unwrap().config;
-        assert_eq!(config.peers.len(), 1);
+fn paired_protocol_four_and_five_devices_upgrade_and_exchange_without_pairing_again() {
+    for old_protocol in [4, 5] {
+        let (a, b) = (service(), service());
+        pair(&a, &b);
+        seed(&a);
+        add_nutrition(&a);
+        let upgrade = |s: &Service| {
+            let db = lock(&s.db).unwrap();
+            let mut saved = storage::local(&db, "syncConfig").unwrap().unwrap();
+            saved["protocol"] = json!(old_protocol);
+            saved["peers"][0]["acknowledged"] = json!("previous-version-inventory");
+            storage::put_local(&db, "syncConfig", &saved).unwrap();
+            drop(db);
+            let updated = Service::new(s.db.clone()).unwrap();
+            updated.active.store(true, Ordering::SeqCst);
+            let config = &lock(&updated.runtime).unwrap().config;
+            assert_eq!(config.peers.len(), 1);
+            assert_eq!(
+                config.peers[0].key,
+                saved["peers"][0]["key"].as_str().unwrap()
+            );
+            assert_eq!(
+                config.peers[0].pair,
+                saved["peers"][0]["pair"].as_str().unwrap()
+            );
+            assert!(config.peers[0].acknowledged.is_none());
+            updated.clone()
+        };
+        let (a, b) = (upgrade(&a), upgrade(&b));
+        let (address, worker) = listen(&b);
+        let peer = lock(&a.runtime).unwrap().config.peers[0].clone();
+        a.exchange_at(peer, address, true).unwrap();
+        worker.join().unwrap().unwrap();
         assert_eq!(
-            config.peers[0].key,
-            saved["peers"][0]["key"].as_str().unwrap()
+            storage::load(&mut lock(&a.db).unwrap())
+                .unwrap()
+                .book
+                .recipes,
+            storage::load(&mut lock(&b.db).unwrap())
+                .unwrap()
+                .book
+                .recipes
         );
-        assert_eq!(
-            config.peers[0].pair,
-            saved["peers"][0]["pair"].as_str().unwrap()
-        );
-        assert!(config.peers[0].acknowledged.is_none());
-        updated.clone()
-    };
-    let (a, b) = (upgrade(&a), upgrade(&b));
-    let (address, worker) = listen(&b);
-    let peer = lock(&a.runtime).unwrap().config.peers[0].clone();
-    a.exchange_at(peer, address, true).unwrap();
-    worker.join().unwrap().unwrap();
-    assert_eq!(
-        storage::load(&mut lock(&a.db).unwrap())
-            .unwrap()
-            .book
-            .recipes,
-        storage::load(&mut lock(&b.db).unwrap())
-            .unwrap()
-            .book
-            .recipes
-    );
+    }
 }
-
 #[test]
 fn restored_phone_first_authenticated_sync_keeps_edits_from_the_old_and_new_phones() {
     let (old, other, restored) = (service(), service(), service());
     seed(&old);
+    add_nutrition(&old);
     let sync = |a: &Service, b: &Service| {
         let id = b.identity().unwrap().id;
         let peer = lock(&a.runtime)

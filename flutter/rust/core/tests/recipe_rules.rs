@@ -24,7 +24,7 @@ fn frozen_c0_canonical_fields_and_amounts_round_trip_without_snapping() {
     for value in corpus()["recipes"].as_array().unwrap() {
         let r = Recipe::from_json(&serde_json::to_vec(value).unwrap()).unwrap();
         let mut migrated = value.clone();
-        migrated["schemaVersion"] = json!(2);
+        migrated["schemaVersion"] = json!(3);
         assert_eq!(serde_json::to_value(&r).unwrap(), migrated);
         assert_eq!(Recipe::from_json(&r.to_json().unwrap()).unwrap(), r);
         let cream = r.content.ingredients[1].amount;
@@ -199,7 +199,7 @@ fn canonical_malformed_variants_fail_closed() {
     }
     let good = serde_json::to_value(sample()).unwrap();
     for (key, value) in [
-        ("schemaVersion", json!(3)),
+        ("schemaVersion", json!(4)),
         ("id", json!("")),
         ("title", json!(" ")),
         ("revision", json!(0)),

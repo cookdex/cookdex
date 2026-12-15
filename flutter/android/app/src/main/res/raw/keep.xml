@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The notification channel uses this stable resource URI across updates. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/kitchen_timer" />

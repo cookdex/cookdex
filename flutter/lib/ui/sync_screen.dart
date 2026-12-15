@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../recipe_store.dart';
+import '../nutrition_presentation.dart';
 import '../src/rust/api.dart';
 import '../sync_controller.dart';
 import '../sync_presentation.dart';
@@ -627,10 +628,12 @@ class ConflictsScreen extends StatelessWidget {
     required this.controller,
     required this.store,
     this.focusRecipeId,
+    this.nutritionPresenter = presentNutrition,
   });
   final SyncController controller;
   final RecipeStore store;
   final String? focusRecipeId;
+  final NutritionPresenter nutritionPresenter;
   List<Conflict> get _conflicts => store.conflicts
       .where(
         (conflict) =>
@@ -676,11 +679,14 @@ class ConflictsScreen extends StatelessWidget {
                         children: [
                           Padding(
                             padding: const EdgeInsets.all(8),
-                            child: SelectableText(
-                              version.recipe == null
-                                  ? 'Deleted ${_readableRecipeDate(version.deletedAt)}'
-                                  : _recipeText(version.recipe!),
-                            ),
+                            child: version.recipe == null
+                                ? SelectableText(
+                                    'Deleted ${_readableRecipeDate(version.deletedAt)}',
+                                  )
+                                : _ConflictRecipeText(
+                                    recipe: version.recipe!,
+                                    presenter: nutritionPresenter,
+                                  ),
                           ),
                           TextButton(
                             style: version.recipe == null
@@ -743,7 +749,7 @@ class ConflictsScreen extends StatelessWidget {
       ),
     ),
   );
-  static String _recipeText(Recipe r) {
+  static String _recipeText(Recipe r, [String? nutrition]) {
     final f = r.fields;
     String fraction(int numerator, int denominator) =>
         denominator == 1 ? '$numerator' : '$numerator/$denominator';
@@ -760,8 +766,58 @@ class ConflictsScreen extends StatelessWidget {
       Amount_ToTaste() => 'to taste',
       Amount_Unspecified() => '',
     };
-    return '${f.title}\n${f.description}\nServings: ${f.servings}\nPrep: ${f.prepTime}\nCook: ${f.cookTime}\nTotal: ${f.totalTime}\nTags: ${f.tags.join(', ')}\nFavorite: ${r.favorite}\n\nIngredients\n${f.ingredients.map((i) => '${i.section.isEmpty ? '' : '[${i.section}] '}${amount(i.amount)} ${i.unit} ${i.name}${i.optional ? ' (optional)' : ''}${i.prepNote.isEmpty ? '' : ', ${i.prepNote}'}').join('\n')}\n\nSteps\n${f.steps.indexed.map((e) => '${e.$1 + 1}. ${e.$2}').join('\n')}\n\nNotes\n${f.notes}\nSource: ${f.source}\nCreated: ${_readableRecipeDate(r.createdAt)}\nUpdated: ${_readableRecipeDate(r.updatedAt)}\nRevision: ${r.revision}';
+    return '${f.title}\n${f.description}\nServings: ${f.servings}\nPrep: ${f.prepTime}\nCook: ${f.cookTime}\nTotal: ${f.totalTime}\nTags: ${f.tags.join(', ')}\nFavorite: ${r.favorite}${nutrition == null ? '' : '\n$nutrition'}\n\nIngredients\n${f.ingredients.map((i) => '${i.section.isEmpty ? '' : '[${i.section}] '}${amount(i.amount)} ${i.unit} ${i.name}${i.optional ? ' (optional)' : ''}${i.prepNote.isEmpty ? '' : ', ${i.prepNote}'}').join('\n')}\n\nSteps\n${f.steps.indexed.map((e) => '${e.$1 + 1}. ${e.$2}').join('\n')}\n\nNotes\n${f.notes}\nSource: ${f.source}\nCreated: ${_readableRecipeDate(r.createdAt)}\nUpdated: ${_readableRecipeDate(r.updatedAt)}\nRevision: ${r.revision}';
   }
+}
+
+class _ConflictRecipeText extends StatefulWidget {
+  const _ConflictRecipeText({required this.recipe, required this.presenter});
+  final Recipe recipe;
+  final NutritionPresenter presenter;
+  @override
+  State<_ConflictRecipeText> createState() => _ConflictRecipeTextState();
+}
+
+class _ConflictRecipeTextState extends State<_ConflictRecipeText> {
+  Future<NutritionPresentation>? _presentation;
+  void _load() {
+    final f = widget.recipe.fields;
+    _presentation = f.nutrition == null
+        ? null
+        : widget.presenter(
+            nutrition: f.nutrition!,
+            ingredients: f.ingredients,
+            makes: f.servings,
+            scaleHalfSteps: 2,
+          );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ConflictRecipeText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.recipe != widget.recipe ||
+        oldWidget.presenter != widget.presenter) {
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<NutritionPresentation>(
+    future: _presentation,
+    builder: (context, snapshot) => SelectableText(
+      ConflictsScreen._recipeText(
+        widget.recipe,
+        snapshot.data?.summary ??
+            (snapshot.hasError ? 'Nutrition could not be displayed.' : null),
+      ),
+    ),
+  );
 }
 
 String _readableRecipeDate(String? value) {

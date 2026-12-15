@@ -1,3 +1,5 @@
+import 'model_preferences.dart';
+
 enum CreateStep {
   photo('Photo recognition'),
   ideas('Recipe ideas'),
@@ -11,8 +13,6 @@ enum CreateStep {
 class CreatePreferences {
   static const modelNames = {
     'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
-    'gemini-3.8-flash': 'Gemini 3.8 Flash',
-    'gemini-3.1-pro-preview': 'Gemini 3.1 Pro preview',
     'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
   };
   static String modelName(String id) => modelNames[id] ?? id;
@@ -208,9 +208,9 @@ class CreatePreferences {
     'otherPreferences': otherPreferences,
     'servings': servings,
     'extraIngredients': extraIngredients,
-    'photoModel': photoModel,
-    'ideaModel': ideaModel,
-    'recipeModel': recipeModel,
+    'photoModel': modelForStorage(photoModel),
+    'ideaModel': modelForStorage(ideaModel),
+    'recipeModel': modelForStorage(recipeModel),
     'photoThinking': photoThinking,
     'ideaThinking': ideaThinking,
     'recipeThinking': recipeThinking,
@@ -245,24 +245,10 @@ class CreatePreferences {
           : fallback;
     }
 
-    String thinking(String key, String model, String fallback) {
-      final levels = thinkingLevels(model);
-      final value = data[key];
-      return value is String && levels.contains(value)
-          ? value
-          : levels.contains(fallback)
-          ? fallback
-          : 'default';
-    }
-
     final choices = data['modelChoices'];
     (String, String, bool) selection(CreateStep step, String prefix) {
       final storedModel = model('${prefix}Model', suggestedModel);
-      final storedThinking = thinking(
-        '${prefix}Thinking',
-        storedModel,
-        suggestedThinking,
-      );
+      final value = data['${prefix}Thinking'];
       final choice = choices is Map ? choices[step.name] : null;
       final hasModel =
           data['${prefix}Model'] is String &&
@@ -270,14 +256,25 @@ class CreatePreferences {
       final hasThinking =
           data['${prefix}Thinking'] is String &&
           thinkingLevels(storedModel).contains(data['${prefix}Thinking']);
+      // Pre-choice Flash Low already followed the automatic Flash-Lite
+      // default. Only move rows that actually selected a removed preset.
       final explicit = choice is bool
           ? choice
           : (hasModel || hasThinking) &&
                 !(storedModel == 'gemini-3.8-flash' &&
                     data['${prefix}Thinking'] == 'low');
-      return explicit
-          ? (storedModel, storedThinking, true)
-          : (suggestedModel, suggestedThinking, false);
+      if (!explicit) return (suggestedModel, suggestedThinking, false);
+      final pair = restoreModel(
+        storedModel,
+        value is String ? value : suggestedThinking,
+      );
+      return (
+        pair.model,
+        thinkingLevels(pair.model).contains(pair.thinking)
+            ? pair.thinking
+            : suggestedThinking,
+        true,
+      );
     }
 
     final photo = selection(CreateStep.photo, 'photo');

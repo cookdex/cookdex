@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../create_preferences.dart';
+import '../help_content.dart';
+import 'how_cookdex_works_screen.dart';
 import 'pixel_scroll.dart';
 
 typedef GeminiModelSelection = ({
@@ -19,11 +21,13 @@ class GeminiModelDialog extends StatefulWidget {
     required this.recommendedModel,
     required this.recommendedThinking,
     this.useRecommended = false,
+    this.openUrl,
   });
 
   final String title, model, thinking;
   final String recommendedModel, recommendedThinking;
   final bool useRecommended;
+  final Future<void> Function(String)? openUrl;
 
   @override
   State<GeminiModelDialog> createState() => _GeminiModelDialogState();
@@ -144,7 +148,15 @@ class _GeminiModelDialogState extends State<GeminiModelDialog> {
               useRecommended = true;
               updateModel();
             },
-            child: const Text('Reset to recommended'),
+            child: const Text('Reset to default'),
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () =>
+                openHelpSection(context, modelHelp, openUrl: widget.openUrl),
+            child: const Text('Which should I pick?'),
           ),
         ),
       ],

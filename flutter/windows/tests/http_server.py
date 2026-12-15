@@ -13,6 +13,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length', 0)))
         try:
+            if self.path == '/stream':
+                self.send_response(200)
+                self.send_header('Content-Length', 10)
+                self.end_headers()
+                self.wfile.write(b'first ')
+                self.wfile.flush()
+                time.sleep(.7)
+                self.wfile.write(b'last')
+                self.wfile.flush()
+                return
             if self.path == '/headers':
                 time.sleep(3)
             self.send_response(302 if self.path == '/redirect' else 200)

@@ -40,6 +40,8 @@ pub struct RecipeContent<I = Ingredient> {
     pub notes: String,
     pub ingredients: Vec<I>,
     pub steps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nutrition: Option<super::nutrition::Nutrition>,
 }
 pub type WrittenRecipe = RecipeContent<WrittenIngredient>;
 
@@ -171,6 +173,9 @@ impl WrittenIngredient {
 }
 impl<I> RecipeContent<I> {
     fn validate_fields(&self) -> Result<()> {
+        if let Some(nutrition) = &self.nutrition {
+            nutrition.validate()?;
+        }
         field(&self.title, 160)?;
         if self.title.trim().is_empty() {
             return Err(error("Give your recipe a name."));
@@ -220,6 +225,7 @@ impl RecipeContent {
             tags: self.tags.clone(),
             notes: self.notes.clone(),
             steps: self.steps.clone(),
+            nutrition: self.nutrition.clone(),
             ingredients: self
                 .ingredients
                 .iter()
@@ -298,6 +304,7 @@ impl WrittenRecipe {
         self.validate_fields()?;
         let mut seen = HashSet::new();
         let result = RecipeContent {
+            nutrition: self.nutrition.clone(),
             title: self.title.trim().into(),
             description: self.description.trim().into(),
             servings: self.servings.trim().into(),
@@ -331,7 +338,7 @@ impl WrittenRecipe {
 impl Recipe {
     pub fn new(content: RecipeContent, now: &str) -> Result<Self> {
         let result = Self {
-            schema_version: 2,
+            schema_version: 3,
             id: RecipeId(uuid::Uuid::new_v4().to_string()),
             favorite: false,
             created_at: now.into(),
@@ -343,8 +350,11 @@ impl Recipe {
         Ok(result)
     }
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.schema_version, 1 | 2) {
+        if !matches!(self.schema_version, 1 | 2 | 3) {
             return Err(error("Unsupported recipe schema."));
+        }
+        if self.schema_version < 3 && self.content.nutrition.is_some() {
+            return Err(error("Nutrition requires recipe schema 3."));
         }
         if self.schema_version == 1
             && self
@@ -384,6 +394,23 @@ impl Recipe {
         // fields. Check them explicitly at the canonical JSON boundary.
         let raw: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|_| error("Malformed canonical recipe."))?;
+        Self::check_json_fields(&raw)?;
+        // Keep direct deserialization here: it rejects duplicate typed fields.
+        let value: Self =
+            serde_json::from_slice(bytes).map_err(|_| error("Malformed canonical recipe."))?;
+        value.validated_current_view()
+    }
+    /// Already parsed database/history JSON uses the same canonical rules,
+    /// without serializing and parsing the complete body two more times.
+    pub(crate) fn from_value(raw: &serde_json::Value) -> Result<Self> {
+        if super::json_size(raw)? > MAX_COLLECTION_BYTES {
+            return Err(error("Recipe exceeds its byte limit."));
+        }
+        Self::check_json_fields(raw)?;
+        let value = Self::deserialize(raw).map_err(|_| error("Malformed canonical recipe."))?;
+        value.validated_current_view()
+    }
+    fn check_json_fields(raw: &serde_json::Value) -> Result<()> {
         let fields = raw
             .as_object()
             .ok_or_else(|| error("Malformed canonical recipe."))?;
@@ -407,17 +434,24 @@ impl Recipe {
                     | "notes"
                     | "ingredients"
                     | "steps"
+                    | "nutrition"
             )
         }) {
             return Err(error("Unexpected recipe field."));
         }
-        let mut value: Self =
-            serde_json::from_slice(bytes).map_err(|_| error("Malformed canonical recipe."))?;
-        value.validate()?;
+        if fields.contains_key("nutrition")
+            && fields.get("schemaVersion") != Some(&serde_json::json!(3))
+        {
+            return Err(error("Nutrition requires recipe schema 3."));
+        }
+        Ok(())
+    }
+    fn validated_current_view(mut self) -> Result<Self> {
+        self.validate()?;
         // Schema 1 is an exact subset. Migrate the typed view, never immutable
         // sync history bytes/digests, IDs, revisions, or user text on load.
-        value.schema_version = 2;
-        Ok(value)
+        self.schema_version = 3;
+        Ok(self)
     }
     pub fn to_json(&self) -> Result<Vec<u8>> {
         self.validate()?;

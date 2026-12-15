@@ -596,7 +596,7 @@ impl Service {
                     config.peers.clear();
                     config.staged.clear();
                 } else {
-                    // Protocol 5 changes the recipe validator, not the pairing credentials.
+                    // Protocols 5/6 change recipe validation, not pairing credentials.
                     for peer in &mut config.peers {
                         peer.acknowledged = None;
                     }

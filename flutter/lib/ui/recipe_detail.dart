@@ -4,6 +4,8 @@ import 'recipe_scale_control.dart';
 import 'pixel_scroll.dart';
 import '../ingredient_display.dart';
 import '../fraction_display.dart';
+import '../nutrition_presentation.dart';
+import '../yield_presentation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -12,6 +14,10 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../app_platform.dart' show webSourceUri;
 import '../cook_controller.dart';
+import '../cook_durations.dart';
+import '../kitchen_timers.dart';
+import 'timer_widgets.dart';
+import 'timer_step_hit_region.dart';
 import '../recipe_store.dart';
 import '../tag_labels.dart';
 import '../src/rust/api.dart';
@@ -19,6 +25,8 @@ import 'components.dart';
 import 'facelift_motion.dart';
 import 'feedback.dart';
 import 'recipe_metadata.dart';
+import 'recipe_metadata_item.dart';
+import 'nutrition_panel.dart';
 import 'step_text.dart';
 import 'window_size.dart';
 
@@ -37,6 +45,14 @@ class RecipeDetail extends StatefulWidget {
     this.systemBottomInset = 0,
     this.onControlsHeight,
     this.backTooltip = 'Back to recipes',
+    this.nutritionPresenter = presentNutrition,
+    this.nutritionStatus = const NutritionEstimateStatus.idle(),
+    this.onEstimateNutrition,
+    this.onCancelNutrition,
+    this.onEditNutrition,
+    this.onSetNutritionServings,
+    this.timers,
+    this.durationParser = parseCookDurations,
   });
   final RecipeStore store;
   final String recipeId;
@@ -50,6 +66,12 @@ class RecipeDetail extends StatefulWidget {
   final double systemBottomInset;
   final ValueChanged<double>? onControlsHeight;
   final String backTooltip;
+  final NutritionPresenter nutritionPresenter;
+  final NutritionEstimateStatus nutritionStatus;
+  final VoidCallback? onEstimateNutrition, onCancelNutrition;
+  final VoidCallback? onEditNutrition, onSetNutritionServings;
+  final KitchenTimers? timers;
+  final List<CookDurationSpan> Function(String) durationParser;
 
   @override
   State<RecipeDetail> createState() => _RecipeDetailState();
@@ -60,12 +82,18 @@ class _RecipeDetailState extends State<RecipeDetail>
   Recipe? _recipe;
   List<String> _amounts = [];
   ScaledRecipeView? _scaled;
+  NutritionPresentation? _nutrition;
+  bool _nutritionFailed = false;
   bool _scaling = false;
   bool _loading = true;
   bool _failed = false;
   int _loadVersion = 0;
   final Map<int, GlobalKey> _stepKeys = {};
+  final Map<String, List<CookDurationSpan>> _durationCache = {};
+  TextStyle? _timerMetricStyle;
+  ({double height, double baseline})? _timerMetrics;
   final _ingredientsKey = GlobalKey();
+  final _nutritionKey = GlobalKey();
   late final _controls = AnimationController(vsync: this);
   late final _entry = AnimationController(vsync: this)
     ..addListener(_moveEntryScroll);
@@ -187,6 +215,23 @@ class _RecipeDetailState extends State<RecipeDetail>
       }
       _controls.reverse();
       _entry.reverse();
+      // Nutrition is absent while cooking. Restore lower reading bookmarks
+      // after its section has rejoined the layout, when the full extent exists.
+      final generation = _motionGeneration;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.cook.active || generation != _motionGeneration) {
+          return;
+        }
+        for (final pane in _panes.entries) {
+          final scroll = pane.value;
+          if (!scroll.hasClients) continue;
+          final target = (_readingOffsets[pane.key] ?? 0.0).clamp(
+            scroll.position.minScrollExtent,
+            scroll.position.maxScrollExtent,
+          );
+          if (scroll.offset != target) scroll.jumpTo(target);
+        }
+      });
     }
   }
 
@@ -241,6 +286,22 @@ class _RecipeDetailState extends State<RecipeDetail>
               scale,
             )
           : null;
+      NutritionPresentation? nutrition;
+      var nutritionFailed = false;
+      if (recipe != null && recipe.fields.nutrition != null) {
+        try {
+          nutrition = await widget.nutritionPresenter(
+            nutrition: recipe.fields.nutrition!,
+            ingredients: recipe.fields.ingredients,
+            makes: recipe.fields.servings,
+            scaleHalfSteps: scale,
+          );
+        } catch (_) {
+          // A presentation failure must not make an otherwise readable recipe
+          // unavailable. The saved values remain untouched and can be retried.
+          nutritionFailed = true;
+        }
+      }
       if (!mounted || version != _loadVersion) return;
       if (scale != widget.cook.scale) {
         await _load();
@@ -248,8 +309,11 @@ class _RecipeDetailState extends State<RecipeDetail>
       }
       widget.cook.setRecipe(recipe);
       setState(() {
+        _durationCache.clear();
         _recipe = recipe;
         _scaled = scaled;
+        _nutrition = nutrition;
+        _nutritionFailed = nutritionFailed;
         _amounts = amounts;
         _loading = false;
         _failed = false;
@@ -278,10 +342,21 @@ class _RecipeDetailState extends State<RecipeDetail>
               recipe.fields,
               scale,
             );
+      final values = recipe.fields.nutrition;
+      final nutrition = values == null
+          ? null
+          : await widget.nutritionPresenter(
+              nutrition: values,
+              ingredients: recipe.fields.ingredients,
+              makes: recipe.fields.servings,
+              scaleHalfSteps: scale,
+            );
       if (!mounted || _recipe != recipe) return;
       setState(() {
         widget.cook.scale = scale;
         _scaled = view;
+        _nutrition = nutrition;
+        _nutritionFailed = false;
       });
     } catch (_) {
       if (mounted) {
@@ -311,6 +386,20 @@ class _RecipeDetailState extends State<RecipeDetail>
 
   void _selectStep(int index) {
     widget.cook.selectStep(index);
+  }
+
+  void _revealNutrition() {
+    final target = _nutritionKey.currentContext;
+    if (target == null || widget.cook.active) return;
+    Scrollable.ensureVisible(
+      target,
+      alignment: 0,
+      duration: FaceliftMotion.accessible(
+        context,
+        const Duration(milliseconds: 250),
+      ),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _revealStep() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -356,7 +445,10 @@ class _RecipeDetailState extends State<RecipeDetail>
       );
 
   Widget _content(BuildContext context) => ListenableBuilder(
-    listenable: widget.cook,
+    listenable: Listenable.merge([
+      widget.cook,
+      if (widget.timers != null) widget.timers!,
+    ]),
     builder: (context, _) {
       final recipe = _recipe;
       final theme = Theme.of(context);
@@ -376,16 +468,25 @@ class _RecipeDetailState extends State<RecipeDetail>
                 builder: (context, constraints) {
                   final label = TextPainter(
                     text: TextSpan(
-                      text: 'Cooking',
+                      text:
+                          !cook.active &&
+                              (widget.timers
+                                      ?.forRecipe(widget.recipeId)
+                                      .isNotEmpty ??
+                                  false)
+                          ? 'Cook · 0:00:00'
+                          : 'Cooking',
                       style: theme.textTheme.labelLarge,
                     ),
                     textDirection: Directionality.of(context),
                     textScaler: _controlTextScaler(context),
                   )..layout();
-                  final buttonWidth = (label.width + 24).clamp(
-                    64.0,
-                    double.infinity,
-                  );
+                  final hasRecipeTimer =
+                      !cook.active &&
+                      (widget.timers?.forRecipe(widget.recipeId).isNotEmpty ??
+                          false);
+                  final buttonWidth = (label.width + (hasRecipeTimer ? 52 : 24))
+                      .clamp(64.0, double.infinity);
                   label.dispose();
                   final showEdit =
                       theme.platform == TargetPlatform.windows ||
@@ -422,21 +523,31 @@ class _RecipeDetailState extends State<RecipeDetail>
                     ),
                   );
                   final actions = <Widget>[
-                    TextButton(
-                      key: const Key('cook-toggle'),
-                      style: TextButton.styleFrom(
-                        minimumSize: Size(buttonWidth, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        tapTargetSize: MaterialTapTargetSize.padded,
-                        backgroundColor: cook.active
-                            ? theme.colorScheme.primaryContainer
-                            : Colors.transparent,
+                    if (hasRecipeTimer)
+                      KeyedSubtree(
+                        key: const Key('cook-toggle'),
+                        child: CookTimerButton(
+                          timers: widget.timers!,
+                          recipeId: widget.recipeId,
+                          onPressed: cook.toggle,
+                        ),
+                      )
+                    else
+                      TextButton(
+                        key: const Key('cook-toggle'),
+                        style: TextButton.styleFrom(
+                          minimumSize: Size(buttonWidth, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                          backgroundColor: cook.active
+                              ? theme.colorScheme.primaryContainer
+                              : Colors.transparent,
+                        ),
+                        onPressed: recipe == null || recipe.fields.steps.isEmpty
+                            ? null
+                            : cook.toggle,
+                        child: Text(cook.active ? 'Cooking' : 'Cook'),
                       ),
-                      onPressed: recipe == null || recipe.fields.steps.isEmpty
-                          ? null
-                          : cook.toggle,
-                      child: Text(cook.active ? 'Cooking' : 'Cook'),
-                    ),
                     if (showEdit)
                       IconButton(
                         tooltip: 'Edit recipe',
@@ -591,6 +702,25 @@ class _RecipeDetailState extends State<RecipeDetail>
                   },
                   child: CookNavigation(
                     cook: widget.cook,
+                    timerRow:
+                        widget.timers == null || widget.timers!.timers.isEmpty
+                        ? null
+                        : TimerPillRow(
+                            timers: widget.timers!,
+                            onOpen: (id) => showTimersSheet(
+                              context,
+                              widget.timers!,
+                              currentRecipeId: widget.recipeId,
+                              currentRecipeName: _recipe?.fields.title,
+                              focusTimerId: id,
+                            ),
+                            onAdd: () => showNewTimer(
+                              context,
+                              widget.timers!,
+                              recipeId: widget.recipeId,
+                              recipeName: _recipe?.fields.title ?? '',
+                            ),
+                          ),
                     onRevealStep: _revealStep,
                     systemBottomInset: widget.systemBottomInset,
                   ),
@@ -604,7 +734,7 @@ class _RecipeDetailState extends State<RecipeDetail>
     builder: (context, constraints) {
       const gutter = 24.0;
       final availableWidth = constraints.maxWidth - 32;
-      final overviewWidth = (availableWidth - gutter - 300).clamp(300.0, 420.0);
+      final overviewWidth = math.min(420.0, constraints.maxWidth * .42);
       final directionsWidth = (availableWidth - overviewWidth - gutter).clamp(
         0.0,
         _readableWidth(context),
@@ -636,7 +766,10 @@ class _RecipeDetailState extends State<RecipeDetail>
               ),
             ),
           ),
-          const SizedBox(width: gutter),
+          const SizedBox(
+            width: gutter,
+            child: Center(child: _PaneDivider()),
+          ),
           SizedBox(
             width: directionsWidth + margin,
             child: _cookPane(
@@ -652,7 +785,11 @@ class _RecipeDetailState extends State<RecipeDetail>
                       width: directionsWidth,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: _directions(context, recipe, expanded: true),
+                        children: _directions(
+                          context,
+                          recipe,
+                          overviewWidth: overviewWidth,
+                        ),
                       ),
                     ),
                   ),
@@ -684,25 +821,48 @@ class _RecipeDetailState extends State<RecipeDetail>
     return width + 56;
   }
 
+  TextStyle? _titleStyle(BuildContext context) =>
+      Theme.of(context).textTheme.headlineMedium
+          ?.copyWith(fontWeight: FontWeight.w800);
+
+  // The panes scroll independently, so a shared baseline Row can't contain
+  // their headings. Lay out the same title at its actual wrapping width.
+  double _firstTitleBaseline(BuildContext context, String title, double width) {
+    final inherited = DefaultTextStyle.of(context);
+    var style = inherited.style.merge(_titleStyle(context));
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.copyWith(fontWeight: FontWeight.bold);
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: title, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textHeightBehavior: inherited.textHeightBehavior,
+      maxLines: 1,
+    )..layout(maxWidth: width);
+    final baseline = painter.computeDistanceToActualBaseline(
+      TextBaseline.alphabetic,
+    );
+    painter.dispose();
+    return baseline;
+  }
+
   List<Widget> _overview(BuildContext context, Recipe recipe) {
-    final theme = Theme.of(context);
     return [
-      Text(
-        recipe.fields.title,
-        key: _titleKey,
-        style: theme.textTheme.headlineMedium?.copyWith(
-          fontWeight: FontWeight.w800,
-        ),
-      ),
+      Text(recipe.fields.title, key: _titleKey, style: _titleStyle(context)),
       if (recipe.fields.description.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 10),
           child: Text(recipe.fields.description),
         ),
-      if (!_metadata(recipe.fields, servings: _scaled?.servings).isEmpty)
+      if (!_metadata(recipe.fields, servings: _scaled?.servings).isEmpty ||
+          (!widget.cook.active && _nutrition?.kcal != null))
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: _metadata(recipe.fields, servings: _scaled?.servings),
+          child: !widget.cook.active && _nutrition?.kcal != null
+              ? _nutritionMetadata(context, recipe.fields)
+              : _metadata(recipe.fields, servings: _scaled?.servings),
         ),
       if (recipe.fields.tags.isNotEmpty)
         Padding(
@@ -730,16 +890,32 @@ class _RecipeDetailState extends State<RecipeDetail>
     ];
   }
 
+  static const _stepInset = 8.0;
+
   List<Widget> _directions(
     BuildContext context,
     Recipe recipe, {
-    bool expanded = false,
+    double? overviewWidth,
   }) {
     final theme = Theme.of(context);
     return [
       if (recipe.fields.steps.isNotEmpty) ...[
-        if (!expanded) const SizedBox(height: 24),
-        _heading(context, 'Steps'),
+        if (overviewWidth == null) ...[
+          const SizedBox(height: 24),
+          _heading(context, 'Steps'),
+        ] else
+          Padding(
+            padding: const EdgeInsets.only(left: _stepInset),
+            child: Baseline(
+              baseline: _firstTitleBaseline(
+                context,
+                recipe.fields.title,
+                overviewWidth,
+              ),
+              baselineType: TextBaseline.alphabetic,
+              child: _heading(context, 'Steps'),
+            ),
+          ),
         if (widget.cook.scale != 2)
           const Padding(
             padding: EdgeInsets.only(top: 8),
@@ -815,8 +991,108 @@ class _RecipeDetailState extends State<RecipeDetail>
             ),
           ),
       ],
+      if (!widget.cook.active) ...[
+        const SizedBox(height: 24),
+        NutritionPanel(
+          key: _nutritionKey,
+          nutrition: recipe.fields.nutrition,
+          presentation: _nutrition,
+          makes: recipe.fields.servings,
+          source: recipe.fields.source,
+          scaleHalfSteps: widget.cook.scale,
+          status: widget.nutritionStatus,
+          onEstimate: widget.onEstimateNutrition,
+          onCancel: widget.onCancelNutrition,
+          onEdit: widget.onEditNutrition ?? widget.onEdit,
+          onSetServings: widget.onSetNutritionServings ?? widget.onEdit,
+          presentationFailed: _nutritionFailed,
+          onRetryPresentation: _load,
+        ),
+      ],
       _bottomSpace(),
     ];
+  }
+
+  // Keep this nutrition-only metadata composition local to detail. Shared
+  // Library metadata, prepared text and Cook retain their existing widgets.
+  Widget _nutritionMetadata(BuildContext context, RecipeFields fields) {
+    final theme = Theme.of(context);
+    final yieldInfo = presentRecipeYield(_scaled?.servings ?? fields.servings);
+    Widget item(IconData icon, String text, String label, {String? prefix}) =>
+        Semantics(
+          label: '$label: $text',
+          excludeSemantics: true,
+          child: Tooltip(
+            message: '$label: $text',
+            excludeFromSemantics: true,
+            child: RecipeMetadataItem(
+              enabled: false,
+              icon: Icon(
+                icon,
+                size: 15,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              text: Text(
+                prefix == null ? text : '$prefix $text',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ),
+        );
+    final kcal = _nutrition!.kcal!;
+    final ai = fields.nutrition?.source == 'ai';
+    final basis = _nutrition!.hasPerServing ? 'per serving' : 'whole recipe';
+    return Wrap(
+      spacing: 14,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (yieldInfo.text.isNotEmpty)
+          item(
+            yieldInfo.isServings ? Symbols.group : Symbols.inventory_2,
+            yieldInfo.text,
+            yieldInfo.isServings ? 'Servings' : 'Yield',
+          ),
+        if (fields.prepTime.isNotEmpty)
+          item(Symbols.schedule, fields.prepTime, 'Prep time', prefix: 'Prep'),
+        if (fields.cookTime.isNotEmpty)
+          item(Symbols.schedule, fields.cookTime, 'Cook time', prefix: 'Cook'),
+        if (fields.totalTime.isNotEmpty)
+          item(
+            Symbols.schedule,
+            fields.totalTime,
+            'Total time',
+            prefix: fields.prepTime.isNotEmpty || fields.cookTime.isNotEmpty
+                ? 'Total'
+                : null,
+          ),
+        Semantics(
+          label:
+              '${nutritionValueSemantics(0, kcal, approximate: ai)}, $basis. Show nutrition',
+          button: true,
+          onTap: _revealNutrition,
+          excludeSemantics: true,
+          child: TextButton(
+            key: const Key('recipe-nutrition-kcal'),
+            onPressed: _revealNutrition,
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(48, 48),
+              foregroundColor: theme.colorScheme.onSurfaceVariant,
+              textStyle: theme.textTheme.bodySmall,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Symbols.local_fire_department, size: 15),
+                const SizedBox(width: 5),
+                Text('${ai ? '~' : ''}$kcal kcal'),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _ingredients(BuildContext context, Recipe recipe) {
@@ -970,81 +1246,232 @@ class _RecipeDetailState extends State<RecipeDetail>
       12.0 +
           numberSize * math.max(numberStyle.height ?? 1.4, number.length * .75),
     );
-    return Padding(
-      key: _stepKeys.putIfAbsent(index, GlobalKey.new),
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Semantics(
-        selected: selected,
-        button: widget.cook.active,
-        label: 'Step ${index + 1}',
-        child: Material(
-          type: MaterialType.transparency,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
+    return TimerStepHitRegion(
+      child: Padding(
+        key: _stepKeys.putIfAbsent(index, GlobalKey.new),
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Semantics(
+          selected: selected,
+          button: widget.cook.active,
+          label: 'Step ${index + 1}',
+          child: Material(
+            type: MaterialType.transparency,
             borderRadius: BorderRadius.circular(12),
-            onTap: widget.cook.active ? () => _selectStep(index) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AnimatedContainer(
-                    duration: FaceliftMotion.duration(
-                      context,
-                      MotionGroup.cook,
-                    ),
-                    curve: Curves.easeInOutCubic,
-                    width: badgeSize,
-                    height: badgeSize,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: finished
-                            ? theme.colorScheme.outlineVariant
-                            : Colors.transparent,
-                      ),
-                      color: finished
-                          ? Colors.transparent
-                          : selected
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.surfaceContainerHigh,
-                      shape: BoxShape.circle,
-                    ),
-                    child: AnimatedDefaultTextStyle(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: widget.cook.active ? () => _selectStep(index) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _stepInset,
+                  vertical: 12,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AnimatedContainer(
                       duration: FaceliftMotion.duration(
                         context,
                         MotionGroup.cook,
                       ),
                       curve: Curves.easeInOutCubic,
-                      style: numberStyle.copyWith(
-                        fontWeight: FontWeight.w700,
+                      width: badgeSize,
+                      height: badgeSize,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: finished
+                              ? theme.colorScheme.outlineVariant
+                              : Colors.transparent,
+                        ),
                         color: finished
-                            ? theme.colorScheme.onSurfaceVariant
+                            ? Colors.transparent
                             : selected
-                            ? theme.colorScheme.onPrimary
-                            : theme.colorScheme.onSurface,
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.surfaceContainerHigh,
+                        shape: BoxShape.circle,
                       ),
-                      child: Text(number, textAlign: TextAlign.center),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text.rich(
-                      stepSpan(text),
-                      style: TextStyle(
-                        color: finished
-                            ? theme.colorScheme.onSurfaceVariant
-                            : null,
+                      child: AnimatedDefaultTextStyle(
+                        duration: FaceliftMotion.duration(
+                          context,
+                          MotionGroup.cook,
+                        ),
+                        curve: Curves.easeInOutCubic,
+                        style: numberStyle.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: finished
+                              ? theme.colorScheme.onSurfaceVariant
+                              : selected
+                              ? theme.colorScheme.onPrimary
+                              : theme.colorScheme.onSurface,
+                        ),
+                        child: Text(number, textAlign: TextAlign.center),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text.rich(
+                        widget.cook.active &&
+                                widget.timers != null &&
+                                widget.store.preferences.stepTimers
+                            ? _timerStepSpan(
+                                text,
+                                index,
+                                color: finished
+                                    ? theme.colorScheme.onSurfaceVariant
+                                    : null,
+                              )
+                            : stepSpan(text),
+                        style: TextStyle(
+                          color: finished
+                              ? theme.colorScheme.onSurfaceVariant
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  TextSpan _timerStepSpan(String text, int stepIndex, {Color? color}) {
+    final parsed = _durationCache.putIfAbsent(
+      text,
+      () => widget.durationParser(text),
+    );
+    if (parsed.isEmpty) return stepSpan(text);
+    final metricStyle = DefaultTextStyle.of(context).style;
+    if (_timerMetricStyle != metricStyle) {
+      final measure = TextPainter(
+        text: TextSpan(text: 'Ag', style: metricStyle),
+        textDirection: Directionality.of(context),
+      )..layout();
+      final line = measure.computeLineMetrics().single;
+      _timerMetrics = (height: line.height, baseline: line.baseline);
+      _timerMetricStyle = metricStyle;
+      measure.dispose();
+    }
+    final base = stepSpan(text);
+    final lead = base.children?.firstOrNull as TextSpan?;
+    final leadEnd = lead?.text?.length ?? 0;
+    final spans = <InlineSpan>[];
+    void plain(int start, int end) {
+      if (start >= end) return;
+      if (start < leadEnd) {
+        final boldEnd = end < leadEnd ? end : leadEnd;
+        spans.add(
+          TextSpan(text: text.substring(start, boldEnd), style: lead!.style),
+        );
+        start = boldEnd;
+      }
+      if (start < end) spans.add(TextSpan(text: text.substring(start, end)));
+    }
+
+    var offset = 0;
+    for (final (timeIndex, duration) in parsed.indexed) {
+      plain(offset, duration.start);
+      var punctuationEnd = duration.end;
+      while (punctuationEnd < text.length &&
+          ',.;:!?)]}'.contains(text[punctuationEnd])) {
+        punctuationEnd++;
+      }
+      final timer = widget.timers!.timers
+          .where(
+            (timer) =>
+                timer.recipeId == widget.recipeId &&
+                timer.stepIndex == stepIndex &&
+                timer.timeIndex == timeIndex &&
+                timer.sourceDuration == duration.duration &&
+                timer.rangeMaximum == duration.maximum,
+          )
+          .firstOrNull;
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          // WidgetSpan scales its entire child with the step text. Avoid
+          // applying the same system/recipe scale again inside the chip.
+          child: MediaQuery.withNoTextScaling(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: TimerDurationChip(
+                    label: duration.text,
+                    timers: widget.timers!,
+                    timer: timer,
+                    duration: duration.duration,
+                    maximum: duration.maximum,
+                    inlineHeight: _timerMetrics!.height,
+                    inlineBaseline: _timerMetrics!.baseline,
+                    onTap: () async {
+                      if (timer != null) {
+                        await showTimersSheet(
+                          context,
+                          widget.timers!,
+                          currentRecipeId: widget.recipeId,
+                          currentRecipeName: _recipe?.fields.title,
+                          focusTimerId: timer.id,
+                        );
+                        return;
+                      }
+                      try {
+                        final started = await widget.timers!.start(
+                          length: duration.duration,
+                          recipeId: widget.recipeId,
+                          recipeName: _recipe?.fields.title ?? '',
+                          label: lead == null
+                              ? 'Step ${stepIndex + 1}'
+                              : lead.text!.substring(0, leadEnd - 1).trim(),
+                          stepIndex: stepIndex,
+                          timeIndex: timeIndex,
+                          sourceText: duration.text,
+                          rangeMaximum: duration.maximum,
+                        );
+                        if (started != null) {
+                          HapticFeedback.lightImpact();
+                        } else if (mounted) {
+                          showFeedback(context, KitchenTimers.capMessage);
+                        }
+                      } catch (_) {
+                        if (mounted) {
+                          showFeedback(
+                            context,
+                            'Could not start timer.',
+                            kind: FeedbackKind.error,
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+                if (punctuationEnd > duration.end)
+                  Text(
+                    text.substring(duration.end, punctuationEnd),
+                    key: ValueKey('timer-punctuation-$stepIndex-$timeIndex'),
+                    style: metricStyle
+                        .merge(duration.end < leadEnd ? lead!.style : null)
+                        .copyWith(color: color),
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      // The chip and its punctuation are one placeholder, so neither can
+      // strand the punctuation at the beginning of the following line.
+      offset = punctuationEnd;
+    }
+    plain(offset, text.length);
+    return TextSpan(children: spans);
   }
 }
 
@@ -1122,11 +1549,13 @@ class CookNavigation extends StatelessWidget {
     this.includeBottomInset = true,
     this.systemBottomInset = 0,
     this.onRevealStep,
+    this.timerRow,
   });
   final CookController cook;
   final bool includeBottomInset;
   final double systemBottomInset;
   final VoidCallback? onRevealStep;
+  final Widget? timerRow;
 
   void _activate(VoidCallback action) {
     if (!cook.active) return;
@@ -1182,12 +1611,20 @@ class CookNavigation extends StatelessWidget {
                       color: colors.surfaceContainerHigh,
                       elevation: 3,
                       shadowColor: colors.shadow.withValues(alpha: .36),
-                      shape: const StadiumBorder(),
+                      shape: timerRow == null
+                          ? const StadiumBorder()
+                          : RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(32),
+                            ),
                       child: Padding(
                         padding: const EdgeInsets.all(8),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (timerRow != null) ...[
+                              timerRow!,
+                              const SizedBox(height: 8),
+                            ],
                             if (cook.wakeError != null)
                               Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -1365,6 +1802,40 @@ class CookNavigation extends StatelessWidget {
 TextScaler _controlTextScaler(BuildContext context) {
   final scaler = MediaQuery.textScalerOf(context);
   return scaler is RecipeTextScaler ? scaler.system : scaler;
+}
+
+class _PaneDivider extends StatelessWidget {
+  const _PaneDivider();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final height = constraints.maxHeight;
+      if (height <= 0) return const SizedBox.shrink();
+      const fadeIn = 140.0;
+      const fadeOut = 120.0;
+      // In very short desktop windows the two ramps meet below full opacity.
+      final span = math.max(height, fadeIn + fadeOut);
+      final outline = Theme.of(context).colorScheme.outlineVariant;
+      final clear = outline.withValues(alpha: 0);
+      final line = outline.withValues(alpha: .4 * (height / span));
+      return SizedBox(
+        key: const Key('recipe-pane-divider'),
+        width: 1,
+        height: height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [clear, line, line, clear],
+              stops: [0, fadeIn / span, 1 - fadeOut / span, 1],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 Widget _heading(BuildContext context, String text) => Text(

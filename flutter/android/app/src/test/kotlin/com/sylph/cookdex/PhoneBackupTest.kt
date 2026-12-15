@@ -142,11 +142,27 @@ class PhoneBackupTest {
         assertNotNull(PhoneSettings.kind("smart", "model"))
         assertNotNull(PhoneSettings.kind("smart", "effort"))
         assertNotNull(PhoneSettings.kind("smart", "thinking"))
+        for (key in listOf("estimateNutrition", "nutritionUsesRecommended")) {
+            assertEquals(PhoneSettings.Kind.BOOLEAN, PhoneSettings.kind("ui", key))
+        }
+        for (key in listOf("nutritionModel", "nutritionThinking")) {
+            assertEquals(PhoneSettings.Kind.TEXT, PhoneSettings.kind("ui", key))
+        }
         assertEquals(PhoneSettings.Kind.OBJECT, PhoneSettings.kind("smartCreate", "modelChoices"))
         for (step in listOf("photo", "ideas", "recipe")) {
             assertEquals(PhoneSettings.Kind.BOOLEAN, PhoneSettings.kind("modelChoices", step))
         }
         assertNull(PhoneSettings.kind("smart", "hasKey"))
+    }
+
+    @Test fun sousChefDevicePreferencesStayOutsideEveryBackupScope() {
+        val fields = listOf("sousChef", "show", "kitchenNotes", "chatModel", "buildModel",
+            "chatThinking", "buildThinking", "chatRecommended", "buildRecommended")
+        for (scope in listOf("settings", "ui", "smartCreate", "keptSeparate", "retiredModels", "modelChoices", "smart")) {
+            for (field in fields) assertNull("Unexpected $scope/$field", PhoneSettings.kind(scope, field))
+        }
+        assertEquals(PhoneSettings.Kind.OBJECT, PhoneSettings.kind("settings", "ui"))
+        assertEquals(PhoneSettings.Kind.OBJECT, PhoneSettings.kind("ui", "smartCreate"))
     }
 
     @Test fun importThinkingBackupsKeepLegacyReadersAndExactNewChoices() {

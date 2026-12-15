@@ -252,7 +252,7 @@ fn migration_backups_sync_and_history_preserve_identity_and_exact_values() {
     let old = legacy();
     let migrated = recipe();
     let mut expected = old.clone();
-    expected["schemaVersion"] = json!(2);
+    expected["schemaVersion"] = json!(3);
     assert_eq!(serde_json::to_value(&migrated).unwrap(), expected);
     // A genuine schema-1 ZIP, without passing through the migration reader first.
     let v1: Recipe = serde_json::from_value(old.clone()).unwrap();

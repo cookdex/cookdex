@@ -299,6 +299,12 @@ class ImportHost(private val activity: Activity) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, bytes.copyOfRange(0, 12))) }
         return String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
     }
+    // Native-only access for the separately cancellable Sous Chef transport.
+    // Credentials are never returned through a method channel on read.
+    internal fun sousChefKey(): String {
+        val encrypted = prefs.getString("key", null) ?: throw IllegalStateException()
+        return decrypt(encrypted).also { check(it.isNotEmpty()) }
+    }
     fun close() {
         generation++; connection?.disconnect(); picker?.error("cancelled", "Selection cancelled.", null); picker = null
         cameraFile?.delete(); cameraFile = null; worker.shutdownNow(); deadlineWorker.shutdownNow()

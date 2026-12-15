@@ -39,6 +39,7 @@ fn op() -> Operation {
 }
 fn fields(title: &str) -> RecipeContent {
     RecipeContent {
+        nutrition: None,
         title: title.into(),
         description: String::new(),
         servings: String::new(),
@@ -56,6 +57,65 @@ fn seed(s: &Service) -> Snapshot {
     let bytes = backup::write(&fixture()).unwrap();
     s.restore(&s.preview_restore(&bytes, &op()).unwrap(), &op())
         .unwrap()
+}
+
+#[test]
+fn reviewed_exact_edit_and_undo_keep_content_and_normal_revision_guards() {
+    let root = Root::new();
+    let service = Service::open(&root).unwrap();
+    let mut original = fixture()[0].clone();
+    original.content.tags = vec!["  Dinner  ".into(), "Family  favorite".into()];
+    original.content.ingredients[0].name = "  whole  milk  ".into();
+    original.content.steps[0] = "Mix:  keep this exact spacing.\nAnd this line.".into();
+    let bytes = backup::write(&[original.clone()]).unwrap();
+    let initial = service
+        .restore(&service.preview_restore(&bytes, &op()).unwrap(), &op())
+        .unwrap();
+    let before = service.detail(&original.id).unwrap().unwrap();
+    assert_eq!(before.content, original.content);
+    let mut fields = before.content.clone();
+    fields
+        .notes
+        .push_str("\nDec 4, Sous Chef: one reviewed change");
+    let updated = service
+        .save_preserving_fields(
+            initial.generation,
+            Some(before.clone()),
+            fields.clone(),
+            &op(),
+        )
+        .unwrap();
+    let saved = service.detail(&before.id).unwrap().unwrap();
+    assert_eq!(saved.content, fields);
+    assert_eq!(saved.revision, before.revision + 1);
+    assert_eq!(saved.favorite, before.favorite);
+    assert!(matches!(
+        service.save_preserving_fields(updated.generation, Some(before.clone()), fields, &op()),
+        Err(Error::StaleWrite)
+    ));
+    let mut invalid = saved.content.clone();
+    invalid.title.clear();
+    assert!(
+        service
+            .save_preserving_fields(updated.generation, Some(saved.clone()), invalid, &op())
+            .is_err()
+    );
+    assert_eq!(service.snapshot().unwrap().generation, updated.generation);
+    let undone = service
+        .save_preserving_fields(
+            updated.generation,
+            Some(saved),
+            before.content.clone(),
+            &op(),
+        )
+        .unwrap();
+    let restored = service.detail(&before.id).unwrap().unwrap();
+    assert_eq!(restored.content, before.content);
+    assert_eq!(restored.id, before.id);
+    assert_eq!(restored.created_at, before.created_at);
+    assert_eq!(restored.favorite, before.favorite);
+    assert_eq!(restored.revision, before.revision + 2);
+    assert_eq!(undone.generation, initial.generation + 2);
 }
 
 #[test]
@@ -1379,7 +1439,7 @@ fn a1_service_migrates_views_without_rewriting_legacy_history_or_unchanged_resto
     let service = Service::open(&root).unwrap();
     assert_eq!(service.snapshot().unwrap().summaries.len(), 2);
     let viewed = service.detail(&first.id).unwrap().unwrap();
-    assert_eq!(viewed.schema_version, 2);
+    assert_eq!(viewed.schema_version, 3);
     assert_eq!(viewed.content, first.content);
     service
         .edit_shopping(

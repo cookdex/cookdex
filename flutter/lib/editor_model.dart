@@ -110,6 +110,82 @@ class EditableStep {
   Map<String, dynamic> toJson() => {'id': id, 'text': text, 'aiGuess': aiGuess};
 }
 
+/// Unrounded text entered by the cook. Null values have never been edited and
+/// must not be reconstructed from a rounded or repeating display projection.
+class EditableNutrition {
+  EditableNutrition({
+    this.perServing = true,
+    List<String?>? values,
+    this.servingCount,
+    this.remove = false,
+    this.confirm = false,
+    this.inputSections,
+    this.inputMakes,
+    this.inputServingCount,
+    this.inputServingOverride,
+  }) : values = List.of(values ?? List<String?>.filled(6, null));
+
+  bool perServing, remove, confirm;
+  final List<String?> values;
+  String? servingCount;
+  List<EditableSection>? inputSections;
+  String? inputMakes, inputServingCount, inputServingOverride;
+
+  /// Keep the ingredient basis at the actual nutrient edit/confirmation. Later
+  /// ingredient changes must make these numbers stale, including in one edit.
+  void captureInputs(EditorDraft draft, {String? displayedServings}) {
+    inputSections = draft.sections
+        .map((section) => EditableSection.fromJson(section.toJson()))
+        .toList();
+    inputMakes = draft.servings;
+    // The displayed denominator interprets raw input once. It is independent
+    // of an explicit override entered in the Servings for nutrition field.
+    inputServingCount = displayedServings ?? servingCount;
+    inputServingOverride = servingCount;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'perServing': perServing,
+    'values': values,
+    'servingCount': servingCount,
+    'remove': remove,
+    'confirm': confirm,
+    if (inputSections != null)
+      'inputSections': inputSections!.map((s) => s.toJson()).toList(),
+    if (inputMakes != null) 'inputMakes': inputMakes,
+    if (inputSections != null) 'inputServingCount': inputServingCount,
+    if (inputSections != null) 'inputServingOverride': inputServingOverride,
+  };
+
+  factory EditableNutrition.fromJson(Map<String, dynamic> value) {
+    final values = (value['values'] as List).cast<String?>();
+    if (values.length != 6) {
+      throw const FormatException('Invalid nutrition draft.');
+    }
+    if (value['inputSections'] != null && value['inputMakes'] is! String) {
+      throw const FormatException('Invalid nutrition input snapshot.');
+    }
+    return EditableNutrition(
+      perServing: value['perServing'] as bool,
+      values: values,
+      servingCount: value['servingCount'] as String?,
+      remove: value['remove'] == true,
+      confirm: value['confirm'] == true,
+      inputSections: (value['inputSections'] as List?)
+          ?.map(
+            (section) =>
+                EditableSection.fromJson(section as Map<String, dynamic>),
+          )
+          .toList(),
+      inputMakes: value['inputMakes'] as String?,
+      inputServingCount: value['inputServingCount'] as String?,
+      inputServingOverride: value.containsKey('inputServingOverride')
+          ? value['inputServingOverride'] as String?
+          : value['inputServingCount'] as String?,
+    );
+  }
+}
+
 class EditorDraft {
   EditorDraft({
     this.base,
@@ -121,6 +197,8 @@ class EditorDraft {
     this.totalTime = '',
     this.source = '',
     this.notes = '',
+    this.nutrition,
+    this.nutritionEdit,
     List<String>? tags,
     List<EditableSection>? sections,
     List<EditableStep>? steps,
@@ -149,6 +227,8 @@ class EditorDraft {
   bool exactTextImport;
   bool aiRewrittenSteps;
   core.Recipe? base;
+  core.Nutrition? nutrition;
+  EditableNutrition? nutritionEdit;
   String title,
       description,
       servings,
@@ -191,6 +271,7 @@ class EditorDraft {
     notes: notes,
     ingredients: ingredients.map((r) => r.$2.canonical(r.$1.name)).toList(),
     steps: steps.map((s) => s.text).toList(),
+    nutrition: nutrition,
   );
   List<String?> amountInputs() =>
       ingredients.map((r) => r.$2.amountInput).toList();
@@ -205,6 +286,8 @@ class EditorDraft {
     'totalTime': totalTime,
     'source': source,
     'notes': notes,
+    if (nutrition != null) 'nutrition': nutritionToJson(nutrition!),
+    if (nutritionEdit != null) 'nutritionEdit': nutritionEdit!.toJson(),
     'tags': tags,
     'tagInput': tagInput,
     'sections': sections.map((s) => s.toJson()).toList(),
@@ -239,6 +322,14 @@ class EditorDraft {
       totalTime: j['totalTime'] as String,
       source: j['source'] as String,
       notes: j['notes'] as String,
+      nutrition: j['nutrition'] == null
+          ? null
+          : nutritionFromJson(j['nutrition'] as Map<String, dynamic>),
+      nutritionEdit: j['nutritionEdit'] == null
+          ? null
+          : EditableNutrition.fromJson(
+              j['nutritionEdit'] as Map<String, dynamic>,
+            ),
       tags: (j['tags'] as List).cast<String>().toList(),
       tagInput: j['tagInput'] as String,
       sections: (j['sections'] as List)
@@ -306,6 +397,7 @@ class EditorDraft {
       totalTime: f.totalTime,
       source: f.source,
       notes: f.notes,
+      nutrition: f.nutrition,
       tags: List.of(f.tags),
       sections: sections.isEmpty ? null : sections,
       steps: f.steps.isEmpty ? null : f.steps.map(EditableStep.new).toList(),
@@ -369,6 +461,7 @@ Map<String, dynamic> recipeFieldsToJson(core.RecipeFields fields) => {
   'source': fields.source,
   'tags': fields.tags,
   'notes': fields.notes,
+  if (fields.nutrition != null) 'nutrition': nutritionToJson(fields.nutrition!),
   'steps': fields.steps,
   'ingredients': fields.ingredients
       .map(
@@ -401,6 +494,9 @@ core.Recipe recipeFromJson(Map<String, dynamic> j) {
       source: f['source'] as String,
       tags: (f['tags'] as List).cast<String>(),
       notes: f['notes'] as String,
+      nutrition: f['nutrition'] == null
+          ? null
+          : nutritionFromJson(f['nutrition'] as Map<String, dynamic>),
       steps: (f['steps'] as List).cast<String>(),
       ingredients: (f['ingredients'] as List)
           .map(
@@ -417,6 +513,43 @@ core.Recipe recipeFromJson(Map<String, dynamic> j) {
     ),
   );
 }
+
+/// Local draft encoding preserves the typed block without display rounding.
+Map<String, dynamic> nutritionToJson(core.Nutrition nutrition) => {
+  'version': nutrition.version,
+  'source': nutrition.source,
+  'basis': nutrition.basis,
+  'servings': nutrition.servings,
+  'kcal': nutrition.kcal,
+  'proteinG': nutrition.proteinG,
+  'carbsG': nutrition.carbsG,
+  'fatG': nutrition.fatG,
+  'fiberG': nutrition.fiberG,
+  'sodiumMg': nutrition.sodiumMg,
+  'portionLabel': nutrition.portionLabel,
+  'inputDigest': nutrition.inputDigest,
+  'model': nutrition.model,
+  'thinking': nutrition.thinking,
+  'estimatedAt': nutrition.estimatedAt,
+};
+
+core.Nutrition nutritionFromJson(Map<String, dynamic> value) => core.Nutrition(
+  version: value['version'] as int,
+  source: value['source'] as String,
+  basis: value['basis'] as String,
+  servings: value['servings'] as String?,
+  kcal: value['kcal'] as int?,
+  proteinG: value['proteinG'] as int?,
+  carbsG: value['carbsG'] as int?,
+  fatG: value['fatG'] as int?,
+  fiberG: value['fiberG'] as int?,
+  sodiumMg: value['sodiumMg'] as int?,
+  portionLabel: value['portionLabel'] as String?,
+  inputDigest: value['inputDigest'] as String,
+  model: value['model'] as String?,
+  thinking: value['thinking'] as String?,
+  estimatedAt: value['estimatedAt'] as String?,
+);
 
 /// Splits numbered/bulleted lines, blank-line paragraphs, or plain lines.
 List<String> splitPastedSteps(String text) {

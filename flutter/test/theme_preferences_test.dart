@@ -17,11 +17,15 @@ void main() {
         preferences.setThemeMode(mode);
         await preferences.flush();
         preferences.dispose();
+        // Disposal queues a final snapshot; finish it before opening a writer
+        // for the same file or an older snapshot can race the next choice.
+        await preferences.flush();
         preferences = await LocalPreferences.load(path);
         expect(preferences.themeMode, mode);
       }
       await preferences.flush();
       preferences.dispose();
+      await preferences.flush();
     },
   );
 

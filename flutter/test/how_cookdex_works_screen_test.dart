@@ -48,6 +48,57 @@ Future<void> _expand(WidgetTester tester, String id) async {
 }
 
 void main() {
+  test(
+    'model guidance distinguishes paid recommendations, defaults and video',
+    () {
+      final groups = modelHelp.groups;
+      expect(groups.first.paragraphs, hasLength(2));
+      expect(
+        groups.first.paragraphs.first,
+        startsWith('• Gemini 3.5 Flash-Lite'),
+      );
+      expect(groups.first.paragraphs.last, startsWith('• Gemini 4 Hydrogen'));
+      expect(groups[1].paragraphs[1], startsWith('• Default thinking asks'));
+      expect(
+        groups[1].paragraphs,
+        contains(
+          '• Minimal thinking: almost none. Fastest. Only Flash-Lite has it.',
+        ),
+      );
+      expect(
+        groups[2].paragraphs.first,
+        '• Recipe import: Gemini 4 Hydrogen, Low thinking. Importing is mostly careful copying, and Hydrogen reads photos and handwriting better. Watching a YouTube video always uses Gemini 3.8 Flash, whatever Recipe import is set to.',
+      );
+      expect(
+        groups.last.paragraphs.first,
+        "Both models work with a free key, but Google's free limits are tight. In testing, Hydrogen ran into them after a few requests, so you'd see Try again a lot. Flash-Lite stays usable.",
+      );
+      expect(
+        groups.last.paragraphs[1],
+        "A paid key isn't a subscription: there's no monthly fee, and you pay only for what you use. To start, Google usually asks for a prepayment of at least \$5, and your use comes out of that credit. Unused credit expires after a year and usually can't be refunded. Rough costs per use (December 2026):",
+      );
+      expect(
+        groups.last.paragraphs.last,
+        endsWith('cookdex is tested with the two listed models.'),
+      );
+      final copy = helpSections
+          .expand(
+            (s) => [...s.paragraphs, ...s.groups.expand((g) => g.paragraphs)],
+          )
+          .join('\n');
+      expect(copy, isNot(contains('Reset to recommended')));
+      expect(copy, contains('Reset to default, then Save'));
+      expect(copy, isNot(contains('Gemini 3.1 Pro')));
+      expect(copy, isNot(contains('A paid key unlocks')));
+      expect(copy, contains('Watching YouTube videos may need a paid key.'));
+      expect(copy, contains('Hydrogen reaches them quickly.'));
+      expect(
+        copy,
+        contains('The same switch controls automatic estimates for Sous Chef.'),
+      );
+    },
+  );
+
   test('help follows the reviewed section and subheading order', () {
     expect(helpSections.map((section) => section.title), [
       'Getting started',
@@ -55,8 +106,11 @@ void main() {
       'Smart Import',
       'Smart Create',
       'Your Gemini key',
+      'Choosing models and thinking',
       'Finding recipes',
       'Reading and cooking',
+      'Sous Chef',
+      'Nutrition',
       'Shopping list',
       'Sharing recipes',
       'Syncing your devices',
@@ -74,13 +128,98 @@ void main() {
       'Text',
       'Social apps',
       'Smart Create settings',
+      'Models',
+      'Thinking',
+      'Recommended with a paid key',
+      'Free and paid keys',
       'On your device',
       'What Smart Import sends',
       'What Smart Create sends',
+      'What nutrition estimates send',
       'How Google uses what you send',
       'Other connections and copies',
       'Removing your data',
     ]);
+  });
+
+  test('privacy explains separate requests and what travels with them', () {
+    final overview = dataHelp.paragraphs.join(' ');
+    expect(overview, contains('Sous Chef, nutrition estimates and Test key'));
+    expect(overview, contains('up to four of the latest chat photos'));
+    expect(
+      overview,
+      contains('Photos and kitchen notes aren’t attached separately'),
+    );
+    final website = dataHelp.groups
+        .singleWhere((g) => g.title == 'What Smart Import sends')
+        .paragraphs
+        .singleWhere((p) => p.startsWith('• Websites'));
+    expect(website, contains('With Use AI for this link off'));
+    expect(website, contains('Estimate nutrition can still send the recipe'));
+    final timing = dataHelp.groups
+        .singleWhere((g) => g.title == 'What nutrition estimates send')
+        .paragraphs
+        .first;
+    expect(timing, contains('during Smart Import review'));
+    expect(timing, contains('After you save a Sous Chef recipe'));
+    expect(timing, contains('even with the switch off'));
+  });
+
+  test('Help covers timer access, sharing and moving between versions', () {
+    String guide(String id) =>
+        helpSections.singleWhere((s) => s.id == id).paragraphs.join(' ');
+    expect(guide('cooking'), contains('notifications and exact alarms'));
+    expect(guide('cooking'), contains('follow Do Not Disturb’s alarm setting'));
+    expect(guide('sharing'), contains('a line of nutrition information'));
+    expect(guide('smart'), contains('Sous Chef settings stay on this device'));
+    expect(
+      guide('backups'),
+      contains('may not restore an Android backup made by a newer one'),
+    );
+    expect(guide('backups'), contains('drop newer details, like nutrition'));
+  });
+
+  test(
+    'nutrition help explains estimates, serving counts and stale values',
+    () {
+      final paragraphs = helpSections
+          .singleWhere((section) => section.id == 'nutrition')
+          .paragraphs;
+      final listed = paragraphs.indexWhere(
+        (paragraph) => paragraph.startsWith('• All listed ingredients count'),
+      );
+      expect(listed, greaterThanOrEqualTo(0));
+      expect(
+        paragraphs[listed + 1],
+        '• Gemini estimates how much of the brine, cooking water, frying oil or breading stays in the food.',
+      );
+      expect(paragraphs.join(' '), contains('only if you enter a number'));
+      expect(paragraphs.join(' '), contains('Review, Estimate or Re-estimate'));
+    },
+  );
+
+  test('Sous Chef help states the exact Gemini data disclosure', () {
+    final guide = helpSections.singleWhere(
+      (section) => section.id == 'sous-chef',
+    );
+    expect(guide.paragraphs, [
+      'Choose Ask Sous Chef from a recipe’s menu to start with that recipe, the scale you’re viewing and, in Cook mode, your current step. Press and hold a recipe in your library and choose Ask Sous Chef to start at 1× with no step. It needs a saved Gemini key and Show Sous Chef turned on. Both are in Settings > Smart features > Sous Chef settings, along with your kitchen notes.',
+      'Each message sends Gemini this recipe, your kitchen notes, the conversation and up to four recent photos, using your key. Make it a recipe sends the recipe and chat text, without attaching photos or kitchen notes separately. Nothing else from your library is sent, and cookdex doesn’t keep the chat.',
+      'Make it a recipe lets you review a new recipe or an update in the editor. Nothing is saved until Save, and an update offers Undo. Leaving the chat keeps it until cookdex closes; New chat clears it.',
+    ]);
+    final allHelp = [
+      for (final section in helpSections) ...[
+        ...section.paragraphs,
+        for (final group in section.groups) ...group.paragraphs,
+      ],
+    ].join('\n');
+    for (final retiredCopy in [
+      'Sous Chef is a preview',
+      'scripted examples made on your device',
+      'Chat and recipe builds do not contact Gemini',
+    ]) {
+      expect(allHelp, isNot(contains(retiredCopy)));
+    }
   });
 
   test(
@@ -97,7 +236,7 @@ void main() {
         'What you have',
         'Options',
         'per serving',
-        'aren’t saved with the recipe',
+        'It isn’t saved with the recipe',
         'Foods to avoid',
         'Other preferences',
       ]) {
@@ -120,11 +259,18 @@ void main() {
     expect(find.text(helpTitle), findsOneWidget);
     expect(find.text(helpSections.first.paragraphs.first), findsOneWidget);
     final adding = helpSections.firstWhere((section) => section.id == 'adding');
-    expect(find.text(adding.paragraphs.first), findsNothing);
+    final addingCopy = find.byKey(
+      ValueKey('help-paragraph-${adding.paragraphs.first}'),
+    );
+    expect(addingCopy, findsNothing);
     await _expand(tester, 'adding');
-    expect(find.text(adding.paragraphs.first), findsOneWidget);
+    expect(addingCopy, findsOneWidget);
+    expect(
+      tester.widget<Semantics>(addingCopy).properties.label,
+      adding.paragraphs.first,
+    );
     await _expand(tester, 'adding');
-    expect(find.text(adding.paragraphs.first), findsNothing);
+    expect(addingCopy, findsNothing);
   });
 
   testWidgets('every help link opens its intended destination', (tester) async {

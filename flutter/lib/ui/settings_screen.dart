@@ -7,8 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../help_content.dart';
+import '../timer_audio_settings.dart';
 import 'components.dart';
 import 'facelift_tokens.dart';
+import 'feedback.dart';
+import 'sous_chef_widgets.dart';
 
 /// Presentation only: the shell owns persistence, services and confirmations.
 class SettingsScreen extends StatelessWidget {
@@ -29,8 +32,12 @@ class SettingsScreen extends StatelessWidget {
     this.onSnapshots,
     this.snapshotsFailing = false,
     this.onLibrary,
+    this.stepTimers = true,
+    this.onStepTimers,
+    this.timerAudio,
     this.onGeminiKey,
     this.onSmartCreateSettings,
+    this.onSousChefSettings,
     this.onSmartImportSettings,
     this.onStaples,
     this.onHowCookdexWorks,
@@ -65,8 +72,12 @@ class SettingsScreen extends StatelessWidget {
   final VoidCallback? onSnapshots;
   final bool snapshotsFailing;
   final VoidCallback? onLibrary;
+  final bool stepTimers;
+  final ValueChanged<bool>? onStepTimers;
+  final TimerAudioSettings? timerAudio;
   final VoidCallback? onGeminiKey;
   final VoidCallback? onSmartCreateSettings;
+  final VoidCallback? onSousChefSettings;
   final VoidCallback? onSmartImportSettings;
   final VoidCallback? onStaples;
   final VoidCallback? onHowCookdexWorks;
@@ -162,10 +173,11 @@ class SettingsScreen extends StatelessWidget {
     VoidCallback? callback, {
     String? summary,
     bool available = true,
+    Widget? leading,
   }) {
     final enabled = !busy && available && callback != null;
     return ListTile(
-      leading: Icon(icon),
+      leading: leading ?? Icon(icon),
       title: Text(label),
       subtitle: summary == null ? null : Text(summary),
       trailing: const Icon(Symbols.chevron_right),
@@ -207,7 +219,8 @@ class SettingsScreen extends StatelessWidget {
     required String label,
     required IconData icon,
     required bool value,
-    required ValueChanged<bool> onChanged,
+    required ValueChanged<bool>? onChanged,
+    String? summary,
   }) => LayoutBuilder(
     builder: (context, constraints) {
       final painter = TextPainter(
@@ -231,6 +244,7 @@ class SettingsScreen extends StatelessWidget {
       return SwitchListTile(
         secondary: showIcon ? Icon(icon) : null,
         title: Text(label),
+        subtitle: summary == null ? null : Text(summary),
         value: value,
         onChanged: busy ? null : onChanged,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -285,6 +299,17 @@ class SettingsScreen extends StatelessWidget {
           summary: 'Tidy up ingredient names and tags',
         ),
       ]),
+      _group(context, 'Cook mode', [
+        _preferenceToggle(
+          icon: Symbols.timer,
+          label: 'Step timers',
+          summary: 'Tap times in Cook mode steps to start timers',
+          value: stepTimers,
+          onChanged: onStepTimers,
+        ),
+        if (isAndroid && timerAudio != null)
+          _TimerAudioRows(audio: timerAudio!, busy: busy),
+      ]),
       _group(context, 'Backup & restore', [
         _action('Download recipe ZIP', Symbols.folder_zip, onDownloadRecipeZip),
         _action(
@@ -326,6 +351,12 @@ class SettingsScreen extends StatelessWidget {
           'Smart Create settings',
           Symbols.lightbulb,
           onSmartCreateSettings,
+        ),
+        _action(
+          'Sous Chef settings',
+          Symbols.chat_bubble_rounded,
+          onSousChefSettings,
+          leading: const SousChefIcon(),
         ),
       ]),
       _group(context, 'Shopping list', [
@@ -389,12 +420,179 @@ class SettingsScreen extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Text(
             '${isAndroid ? 'Android can back up your recipes to your Google account with encryption.' : 'Recipes are stored on this device.'} Optional encrypted LAN sync '
-            'connects paired devices. When you use Smart Import with AI or Smart Create, '
-            'selected inputs are sent to Google. Link imports contact '
-            'recipe websites. Update checks contact GitHub.',
+            'connects paired devices. Smart Import with AI, Smart Create, Sous Chef, '
+            'nutrition estimates and Test key contact Google’s Gemini. '
+            'Link imports contact recipe websites. Update checks contact GitHub.',
           ),
         ),
       ]),
     ],
+  );
+}
+
+enum _TimerSoundChoice { chime, phone }
+
+class _TimerAudioRows extends StatefulWidget {
+  const _TimerAudioRows({required this.audio, required this.busy});
+  final TimerAudioSettings audio;
+  final bool busy;
+
+  @override
+  State<_TimerAudioRows> createState() => _TimerAudioRowsState();
+}
+
+class _TimerAudioRowsState extends State<_TimerAudioRows> {
+  double? _dragVolume;
+
+  Future<void> _chooseSound(TimerAudioSelection selection) async {
+    final choice = await showCookdexSheet<_TimerSoundChoice>(
+      context,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Timer sound', style: FaceliftTokens.sheetTitle(context)),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(TimerAudioSettings.chimeName),
+            selected: !selection.custom,
+            trailing: selection.custom ? null : const Icon(Symbols.check),
+            minVerticalPadding: 12,
+            onTap: () => Navigator.of(context).pop(_TimerSoundChoice.chime),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Choose from phone'),
+            subtitle: selection.custom ? Text(selection.soundName) : null,
+            selected: selection.custom,
+            trailing: selection.custom ? const Icon(Symbols.check) : null,
+            minVerticalPadding: 12,
+            onTap: () => Navigator.of(context).pop(_TimerSoundChoice.phone),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    try {
+      if (choice == _TimerSoundChoice.phone) {
+        await widget.audio.chooseFromPhone();
+      } else if (selection.custom) {
+        await widget.audio.useChime();
+      }
+    } catch (_) {
+      if (mounted) {
+        showFeedback(
+          context,
+          'Could not change timer sound.',
+          kind: FeedbackKind.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _saveVolume(double value) async {
+    try {
+      await widget.audio.setVolume(value);
+    } catch (_) {
+      if (mounted) {
+        showFeedback(
+          context,
+          'Could not set timer volume.',
+          kind: FeedbackKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _dragVolume = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.audio,
+    builder: (context, _) {
+      final audio = widget.audio;
+      final selection = audio.selection;
+      final enabled = !widget.busy && !audio.busy;
+      final canAdjust = enabled && selection != null;
+      final value = _dragVolume ?? selection?.volume ?? 1.0;
+      return Column(
+        children: [
+          ListTile(
+            key: const Key('timer-sound-row'),
+            leading: const Icon(Symbols.music_note),
+            title: const Text('Timer sound'),
+            subtitle: Text(
+              selection?.soundName ??
+                  (audio.loadFailed
+                      ? 'Could not load. Tap to retry.'
+                      : 'Loading…'),
+            ),
+            trailing: Icon(
+              audio.loadFailed ? Symbols.refresh : Symbols.chevron_right,
+            ),
+            minVerticalPadding: 12,
+            enabled: canAdjust || (enabled && audio.loadFailed),
+            onTap: selection != null && enabled
+                ? () => _chooseSound(selection)
+                : (enabled && audio.loadFailed ? audio.load : null),
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Symbols.volume_up),
+            titleAlignment: ListTileTitleAlignment.top,
+            title: const Text('Timer volume'),
+            minVerticalPadding: 12,
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Compared with your phone’s alarm volume. Timers still ring on silent.',
+                ),
+                Row(
+                  children: [
+                    const Text('Quiet'),
+                    Expanded(
+                      child: Semantics(
+                        label: 'Timer volume',
+                        child: SizedBox(
+                          height: kMinInteractiveDimension,
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              inactiveTrackColor: Theme.of(context)
+                                  .colorScheme
+                                  .outline,
+                              tickMarkShape: SliderTickMarkShape.noTickMark,
+                            ),
+                            child: Slider(
+                              key: const Key('timer-volume-slider'),
+                              value: value,
+                              divisions: 20,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              semanticFormatterCallback: (v) => v == 0
+                                  ? 'Quiet'
+                                  : v == 1
+                                  ? 'Full'
+                                  : '${(v * 100).round()}%',
+                              onChanged: canAdjust
+                                  ? (v) => setState(() => _dragVolume = v)
+                                  : null,
+                              onChangeEnd: canAdjust ? _saveVolume : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Text('Full'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
   );
 }

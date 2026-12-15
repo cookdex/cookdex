@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'src/rust/api.dart';
 import 'import_page_fetcher.dart';
+import 'model_preferences.dart';
 
 class SmartImportSettings {
   static const recommendedModel = 'gemini-3.5-flash-lite';
@@ -98,6 +99,10 @@ abstract interface class ImportPhotoArchivePlatform {
 
 class NativeImportPlatform
     implements ImportPlatform, ImportPhotoArchivePlatform {
+  NativeImportPlatform({
+    String channelName = 'com.sylph.cookdex.dev/import',
+  }) : _channel = MethodChannel(channelName);
+
   @override
   Future<bool> canSavePhotos() async =>
       Platform.isAndroid &&
@@ -116,18 +121,22 @@ class NativeImportPlatform
   }
 
   final _pages = ImportPageFetcher();
-  static const _channel = MethodChannel('com.sylph.cookdex.dev/import');
+  final MethodChannel _channel;
   @override
   Future<SmartImportSettings> settings() async {
     final result = (await _channel.invokeMapMethod<String, dynamic>(
       'settings',
     ))!;
-    return SmartImportSettings(
-      hasKey: result['hasKey'] as bool,
-      model: result['model'] as String,
-      effort: SmartImportSettings.thinkingValues.contains(result['effort'])
+    final pair = restoreModel(
+      result['model'] as String,
+      SmartImportSettings.thinkingValues.contains(result['effort'])
           ? result['effort'] as String
           : 'standard',
+    );
+    return SmartImportSettings(
+      hasKey: result['hasKey'] as bool,
+      model: pair.model,
+      effort: pair.thinking,
     );
   }
 
@@ -138,7 +147,7 @@ class NativeImportPlatform
     String effort = 'standard',
   }) => _channel.invokeMethod<void>('saveSettings', {
     'key': key,
-    'model': model,
+    'model': modelForStorage(model),
     'effort': effort,
   });
   @override

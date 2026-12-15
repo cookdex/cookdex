@@ -1,5 +1,34 @@
 import 'dart:convert';
 
+bool geminiInvalidKeyError(Object? error) {
+  if (error is! Map) return false;
+  final details = error['details'];
+  if (details is List &&
+      details.any((d) => d is Map && d['reason'] == 'API_KEY_INVALID')) {
+    return true;
+  }
+  // Older error objects can omit ErrorInfo and return just this message.
+  final message = error['message'];
+  return message is String &&
+      const {
+        'api key not valid',
+        'api key not valid.',
+        'api key not valid. please pass a valid api key.',
+      }.contains(message.trim().toLowerCase());
+}
+
+/// Interactions can wrap its HTTP error object in a one-element JSON array.
+bool geminiInvalidKeyResponse(int status, List<int> bytes) {
+  if (status != 400 || bytes.length > 32768) return false;
+  try {
+    final value = jsonDecode(utf8.decode(bytes));
+    final envelope = value is List && value.length == 1 ? value.single : value;
+    return envelope is Map && geminiInvalidKeyError(envelope['error']);
+  } on FormatException {
+    return false;
+  }
+}
+
 /// Translate a provider capability refusal without exposing its raw payload.
 /// Unknown models remain usable; the provider decides their capabilities.
 String? geminiCapabilityMessage(

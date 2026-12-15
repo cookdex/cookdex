@@ -2,6 +2,9 @@
 pub mod amount;
 pub mod duration;
 pub mod model;
+pub mod nutrition;
+pub mod nutrition_site;
+pub mod nutrition_ui;
 pub mod paste;
 pub mod repair;
 pub mod scaling;
@@ -36,6 +39,25 @@ pub(crate) fn bounded(text: &str, max: usize) -> Result<()> {
     } else {
         Ok(())
     }
+}
+/// Count JSON bytes without allocating a second copy of a collection.
+pub(crate) fn json_size(value: &impl serde::Serialize) -> Result<usize> {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("JSON size overflow"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_err(|_| error("Invalid JSON size."))?;
+    Ok(count.0)
 }
 pub(crate) fn rx(pattern: &'static str) -> &'static regex::Regex {
     use std::{

@@ -227,29 +227,26 @@ void main() {
       expect(platform.requests, 2);
     },
   );
-  test(
-    'explicit AI bypasses local parsing and returns guesses in one request',
-    () async {
-      service = NativeImportService(
-        platform: platform,
-        diagnosticsStorage: diagnostics,
-        existingTags: () => ['Family favorite'],
-      );
-      api.outputs = [ProviderOutput.recipe(recipe('rolls'))];
-      final found = await service.link(
-        'https://www.momontimeout.com/the-best-dinner-rolls-recipe/',
-        useAi: true,
-      );
-      expect(api.pageInspections, 0);
-      expect(api.sent.single.mode, ProviderMode.recipe);
-      expect(api.sent.single.text, contains('Raw embedded'));
-      expect(api.sent.single.existingTags, ['Family favorite']);
-      expect(found.candidates.single.aiReview!.guessedFields, ['servings']);
-      expect(found.candidates.single.aiReview!.guessedSteps, [0]);
-      await service.select(found, 0);
-      expect(platform.requests, 1);
-    },
-  );
+  test('explicit AI uses page context and checks optional site nutrition after one request', () async {
+    service = NativeImportService(
+      platform: platform,
+      diagnosticsStorage: diagnostics,
+      existingTags: () => ['Family favorite'],
+    );
+    api.outputs = [ProviderOutput.recipe(recipe('rolls'))];
+    final found = await service.link(
+      'https://www.momontimeout.com/the-best-dinner-rolls-recipe/',
+      useAi: true,
+    );
+    expect(api.pageInspections, 1);
+    expect(api.sent.single.mode, ProviderMode.recipe);
+    expect(api.sent.single.text, contains('Raw embedded'));
+    expect(api.sent.single.existingTags, ['Family favorite']);
+    expect(found.candidates.single.aiReview!.guessedFields, ['servings']);
+    expect(found.candidates.single.aiReview!.guessedSteps, [0]);
+    await service.select(found, 0);
+    expect(platform.requests, 1);
+  });
   test('explicit AI failure retains the actual provider reason', () async {
     api.outputs = [
       const ServiceError(
@@ -550,7 +547,7 @@ void main() {
       result.candidates.single.recipe.fields.source,
       platform.redirectedUrl,
     );
-    expect(api.pageInspections, 0);
+    expect(api.pageInspections, 1);
   });
   test('provider warnings are retained on the imported candidate', () async {
     api.outputs = [ProviderOutput.recipe(recipe('warned'))];

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 pub mod phone_backup;
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const RECIPE_ERROR: &str = "The other device sent a recipe this device can't read. Make sure both devices run the same cookdex version, then try syncing again. No changes were saved.";
 pub const SET_ASIDE_ERROR: &str = "Sync is paused because a recipe couldn't be loaded. Restore a backup or discard the set-aside recipes before syncing.";
 const LIMIT: usize = 96 * 1024 * 1024;
@@ -257,6 +257,14 @@ fn compact_with_budget(db: &Connection, budget: usize) -> Result<(), String> {
     if !storage::set_aside_ids(db)?.is_empty() {
         return Ok(());
     }
+    compact_validated_with_budget(db, budget)
+}
+/// Caller validated the current recipe/head projection in this transaction and
+/// found no set-aside recipe. History payloads and ancestry are still checked.
+pub(crate) fn compact_validated(db: &Connection) -> Result<(), String> {
+    compact_validated_with_budget(db, LIMIT)
+}
+fn compact_validated_with_budget(db: &Connection, budget: usize) -> Result<(), String> {
     let events = readable_history(db)?;
     compact_events(db, events, budget)
 }
@@ -317,7 +325,10 @@ pub(crate) fn compact_recipes(
 fn compact_events(db: &Connection, events: Vec<Event>, budget: usize) -> Result<(), String> {
     // Validate original full bodies before retirement, while allowing oversized
     // legacy history to become small enough through compaction.
-    validate_events(&events)?;
+    // Both callers validated each original payload while reading it, retaining
+    // damaged historical payloads as digest-only views. Check their envelopes
+    // and graph here without decoding every unchanged recipe again.
+    validate_events_inner(&events, true)?;
     let (mut map, heads) = graph(events)?;
     let mut degrees: BTreeMap<String, usize> = map
         .iter()
@@ -406,7 +417,12 @@ fn compact_events(db: &Connection, events: Vec<Event>, budget: usize) -> Result<
     if size > budget {
         return Err("Recipe history capacity exceeded: current recipes, conflict heads and ancestry cannot fit. No data changed; export a backup before further changes.".into());
     }
-    validate_packet(&packet).map_err(|error| format!("Recipe history capacity exceeded or invalid: {error}. No data changed; export a backup before further changes."))?;
+    // The only transformations above retire already validated recipe bodies to
+    // computed digest stubs. They cannot introduce an unvalidated recipe. Keep
+    // the complete packet bounds, including when a smaller test budget is used.
+    if packet.events.len() > 100000 || size > LIMIT {
+        return Err("Unsupported or oversized sync history".into());
+    }
     for id in changed {
         write_event(db, &map[&id])?;
     }
@@ -422,6 +438,9 @@ pub fn validate_packet(p: &Packet) -> Result<(), String> {
     validate_events(&p.events)
 }
 fn validate_events(events: &[Event]) -> Result<(), String> {
+    validate_events_inner(events, false)
+}
+fn validate_events_inner(events: &[Event], payloads_validated: bool) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for e in events {
         if e.id.is_empty()
@@ -443,7 +462,9 @@ fn validate_events(events: &[Event]) -> Result<(), String> {
                         if r["id"] != e.recipe_id {
                             return Err("Invalid sync recipe identity".into());
                         }
-                        storage::validate_recipe(r).map_err(|_| RECIPE_ERROR.to_string())?;
+                        if !payloads_validated {
+                            storage::validate_recipe(r).map_err(|_| RECIPE_ERROR.to_string())?;
+                        }
                     }
                     (None, Some(d)) if valid_digest(d) => (),
                     _ => return Err("Invalid full revision or compact ancestry digest".into()),

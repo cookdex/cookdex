@@ -215,6 +215,7 @@ pub fn map_json_ld(value: &Value, source: &str, now: &str) -> Result<Candidate> 
     instructions(&value["recipeInstructions"], 0, &mut steps)?;
     let url = value["url"].as_str().unwrap_or("");
     let mut content = RecipeContent {
+        nutrition: None,
         title: clean(&value["name"]),
         description: clean(&value["description"]),
         servings: strings(&value["recipeYield"]).join(", "),
@@ -254,6 +255,7 @@ pub fn map_json_ld(value: &Value, source: &str, now: &str) -> Result<Candidate> 
             missing.join(" and ")
         ));
     }
+    content.nutrition = super::nutrition_site::map(value, &content.ingredients, &mut warnings);
     content.validate()?;
     content.lowercase_tags();
     Ok(Candidate {

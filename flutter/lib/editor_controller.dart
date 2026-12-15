@@ -10,7 +10,20 @@ import 'social_import_page.dart' show canonicalYouTubeVideo;
 import 'smart_review_values.dart';
 import 'name_matching.dart';
 import 'recipe_store.dart';
+import 'sous_chef_build.dart';
+import 'sous_chef_protocol.dart';
 import 'src/rust/api.dart' as core;
+
+typedef NutritionEditApplier = Future<core.Nutrition?> Function({
+  required core.Nutrition? original,
+  required List<core.Ingredient> ingredients,
+  required String makes,
+  required String? servingCount,
+  required bool perServing,
+  required List<String?> values,
+  required bool remove,
+  required bool confirm,
+});
 
 class EditorController extends ChangeNotifier {
   EditorController._(
@@ -18,7 +31,10 @@ class EditorController extends ChangeNotifier {
     this.storage,
     this.draft, {
     required this.recovered,
+    NutritionEditApplier? nutritionApplier,
   }) {
+    _nutritionApplier = nutritionApplier ?? core.applyNutritionEdit;
+    _initialMakes = draft.base?.fields.servings ?? draft.servings;
     _baseline = jsonEncode(draft.toJson());
     dirty = recovered;
   }
@@ -26,10 +42,65 @@ class EditorController extends ChangeNotifier {
   final DraftStorage storage;
   final EditorDraft draft;
   final bool recovered;
+  late final NutritionEditApplier _nutritionApplier;
+  late final String _initialMakes;
+
+  /// Nutrition observes text changes without rebuilding the ingredient list.
+  final nutritionChanges = ValueNotifier<int>(0);
+  int? _nutritionPreviewVersion;
+  core.Nutrition? _nutritionPreview;
   late final String _baseline;
   bool dirty = false, saving = false, _disposed = false, _finished = false;
   String? persistenceError;
   int version = 0;
+  core.Recipe? savedRecipe;
+  SousChefBuildResult? sousChef;
+  final sousChefIngredientCaptions = <String, String>{};
+  final sousChefStepCaptions = <String, String>{};
+
+  static Future<EditorController> reviewSousChef({
+    required RecipeStore store,
+    required SousChefBuildResult result,
+    NutritionEditApplier? nutritionApplier,
+  }) async {
+    final original = result.original;
+    final draftRecipe = core.Recipe(
+      id: original.id,
+      fields: result.fields,
+      favorite: original.favorite,
+      createdAt: original.createdAt,
+      updatedAt: original.updatedAt,
+      revision: original.revision,
+    );
+    final draft = EditorDraft.fromRecipe(
+      draftRecipe,
+      await store.repository.ingredientAmounts(result.fields.ingredients),
+    );
+    draft.base = result.make == SousChefMake.update ? original : null;
+    draft.exactTextImport = true;
+    final c = EditorController._(
+      store,
+      MemoryDraftStorage(),
+      draft,
+      recovered: false,
+      nutritionApplier: nutritionApplier,
+    );
+    c.sousChef = result;
+    c.dirty = true;
+    final rows = draft.ingredients.map((r) => r.$2).toList();
+    for (final mark in result.marks) {
+      final index = mark.newIndex;
+      if (index == null) continue;
+      if (mark.field == 'ingredients' && index < rows.length) {
+        c.sousChefIngredientCaptions[rows[index].id] = mark.caption;
+      }
+      if (mark.field == 'steps' && index < draft.steps.length) {
+        c.sousChefStepCaptions[draft.steps[index].id] = mark.caption;
+      }
+    }
+    return c;
+  }
+
   Future<void> _writes = Future.value();
   Timer? _debounce;
   bool _pendingWrite = false;
@@ -46,6 +117,7 @@ class EditorController extends ChangeNotifier {
     bool smartCreated = false,
     String? createWarning,
     Map<String, dynamic>? recovered,
+    NutritionEditApplier? nutritionApplier,
   }) async {
     final EditorDraft draft;
     if (recovered != null) {
@@ -69,6 +141,7 @@ class EditorController extends ChangeNotifier {
             ),
           ),
           recovered: false,
+          nutritionApplier: nutritionApplier,
         );
       }
       draft = EditorDraft.fromJson(recovered);
@@ -152,6 +225,7 @@ class EditorController extends ChangeNotifier {
       storage,
       draft,
       recovered: recovered != null,
+      nutritionApplier: nutritionApplier,
     );
     if (imported != null) {
       controller.dirty = true;
@@ -163,6 +237,7 @@ class EditorController extends ChangeNotifier {
   void changed({bool clearError = true, bool structural = true}) {
     if (_finished || _disposed) return;
     version++;
+    nutritionChanges.value = version;
     final hadError = draft.error != null;
     if (clearError) draft.error = null;
     dirty =
@@ -208,6 +283,143 @@ class EditorController extends ChangeNotifier {
     if (_pendingWrite) _persist();
     return _writes;
   }
+
+  /// Normalize ingredient amounts through the ordinary editor before computing
+  /// a digest or applying any nutrition arithmetic.
+  Future<core.RecipeFields> previewNutrition() async {
+    final inputVersion = version;
+    final raw = draft.fields();
+    final normalized = await _repository.normalizeEditorFields(
+      _ingredientPreviewFields(raw.ingredients),
+      draft.amountInputs(),
+    );
+    var fields = _nutritionFields(raw, ingredients: normalized.ingredients);
+    if (draft.exactTextImport) fields = _exactFields(fields);
+    fields = await _applyNutrition(fields);
+    if (_disposed || version != inputVersion) {
+      throw StateError('The draft changed.');
+    }
+    _nutritionPreviewVersion = inputVersion;
+    _nutritionPreview = fields.nutrition;
+    return fields;
+  }
+
+  /// Rebase the next user edit on a completed exact normalization. This never
+  /// runs from a background reply or changes an unreviewed newer draft.
+  void settleNutritionPreview() {
+    if (draft.nutritionEdit == null || _nutritionPreviewVersion != version) {
+      return;
+    }
+    draft.nutrition = _nutritionPreview;
+    draft.nutritionEdit = null;
+  }
+
+  /// Called only after an estimate's current-input and nutrition guard passes.
+  /// Pending results wait for Save to finish rather than changing its version.
+  void acceptNutrition(core.Nutrition nutrition) {
+    if (_disposed || _finished || saving) return;
+    draft.nutrition = nutrition;
+    draft.nutritionEdit = null;
+    _nutritionPreviewVersion = null;
+    _nutritionPreview = null;
+    changed();
+  }
+
+  Future<core.RecipeFields> _applyNutrition(core.RecipeFields fields) async {
+    final edit = draft.nutritionEdit;
+    if (edit == null &&
+        (fields.nutrition == null || draft.servings == _initialMakes)) {
+      return fields;
+    }
+    final snapshot = edit?.inputSections;
+    List<core.Ingredient> inputIngredients = fields.ingredients;
+    if (snapshot != null) {
+      final rows = [
+        for (final section in snapshot)
+          for (final row in section.rows)
+            if (!row.blank) (section, row),
+      ];
+      final normalized = await _repository.normalizeEditorFields(
+        _ingredientPreviewFields(
+          rows.map((row) => row.$2.canonical(row.$1.name)).toList(),
+        ),
+        rows.map((row) => row.$2.amountInput).toList(),
+      );
+      inputIngredients = normalized.ingredients;
+    }
+    var nutrition = await _nutritionApplier(
+      original: fields.nutrition,
+      ingredients: inputIngredients,
+      makes: snapshot == null ? fields.servings : edit!.inputMakes!,
+      servingCount: snapshot == null
+          ? edit?.servingCount
+          : edit!.inputServingCount,
+      perServing: edit?.perServing ?? true,
+      values: edit?.values ?? List<String?>.filled(6, null),
+      remove: edit?.remove ?? false,
+      confirm: edit?.confirm ?? false,
+    );
+    if (nutrition != null &&
+        snapshot != null &&
+        (edit!.inputMakes != fields.servings ||
+            edit.inputServingOverride != edit.servingCount)) {
+      nutrition = await _nutritionApplier(
+        original: nutrition,
+        ingredients: fields.ingredients,
+        makes: fields.servings,
+        // A later numeric Makes field repartitions the already-normalized
+        // total. The raw input's earlier denominator must not pin it back.
+        servingCount:
+            edit.inputMakes != fields.servings &&
+                RegExp(r'^\d+(?:\.\d+)?$').hasMatch(fields.servings.trim())
+            ? null
+            : edit.servingCount,
+        perServing: true,
+        values: List<String?>.filled(6, null),
+        remove: false,
+        confirm: false,
+      );
+    }
+    return _nutritionFields(fields, nutrition: nutrition);
+  }
+
+  core.RecipeFields _nutritionFields(
+    core.RecipeFields fields, {
+    core.Nutrition? nutrition,
+    List<core.Ingredient>? ingredients,
+  }) => core.RecipeFields(
+    title: fields.title,
+    description: fields.description,
+    servings: fields.servings,
+    prepTime: fields.prepTime,
+    cookTime: fields.cookTime,
+    totalTime: fields.totalTime,
+    source: fields.source,
+    tags: fields.tags,
+    notes: fields.notes,
+    ingredients: ingredients ?? fields.ingredients,
+    steps: fields.steps,
+    nutrition: ingredients != null ? fields.nutrition : nutrition,
+  );
+
+  /// Only ingredient parsing is needed for a live nutrition preview. Other
+  /// unfinished form fields are irrelevant. This validation-only title is
+  /// never returned, stored, or sent to the recipe save path.
+  core.RecipeFields _ingredientPreviewFields(
+    List<core.Ingredient> ingredients,
+  ) => core.RecipeFields(
+    title: 'Nutrition preview',
+    description: '',
+    servings: '',
+    prepTime: '',
+    cookTime: '',
+    totalTime: '',
+    source: '',
+    tags: const [],
+    notes: '',
+    steps: const [],
+    ingredients: ingredients,
+  );
 
   void addTag(String value, Iterable<String> suggestions) {
     final entered = normalizeNameWhitespace(value);
@@ -361,6 +573,11 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
     try {
       final saveVersion = version;
+      if (sousChef?.make == SousChefMake.update && draft.stale) {
+        throw StateError(
+          'The original recipe changed. Return to the chat and build again.',
+        );
+      }
       final generation = store.generation;
       // Let the pressed button paint before normalization and spelling review.
       if (showSaving != null) await showSaving();
@@ -391,6 +608,7 @@ class EditorController extends ChangeNotifier {
       } else if (!draft.exactTextImport) {
         fields = applyNameMatches(fields, const [], const {});
       }
+      fields = await _applyNutrition(fields);
       if (version != saveVersion || store.generation != generation) {
         throw StateError('The draft or collection changed. Save again.');
       }
@@ -422,8 +640,10 @@ class EditorController extends ChangeNotifier {
         result = await store.saveRecipe(
           base: draft.stale ? null : draft.base,
           fields: fields,
+          preserveText: sousChef != null,
         );
       }
+      savedRecipe = result;
       _finished = true;
       dirty = false;
       draft.aiGuessedFields.clear();
@@ -495,6 +715,7 @@ class EditorController extends ChangeNotifier {
       tags: raw.tags,
       notes: raw.notes,
       steps: raw.steps,
+      nutrition: raw.nutrition,
       ingredients: [
         for (final (i, row) in raw.ingredients.indexed)
           core.Ingredient(
@@ -551,6 +772,7 @@ class EditorController extends ChangeNotifier {
     if (_pendingWrite && !_finished) _persist();
     _debounce?.cancel();
     _disposed = true;
+    nutritionChanges.dispose();
     super.dispose();
   }
 }
@@ -592,6 +814,7 @@ core.RecipeFields applyNameMatches(
     source: fields.source,
     notes: fields.notes,
     steps: fields.steps,
+    nutrition: fields.nutrition,
     tags: preserve
         ? [
             for (final (index, value) in fields.tags.indexed)

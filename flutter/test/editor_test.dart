@@ -1316,6 +1316,11 @@ void main() {
     );
     await reveal(tester, drag);
     final text = find.byKey(ValueKey('${c.draft.steps.first.id}-text'));
+    // The nutrition section allows more scroll below Steps. Keep this control
+    // below the pinned toolbar before exercising its real tap target.
+    await Scrollable.ensureVisible(tester.element(text), alignment: .35);
+    await tester.pumpAndSettle();
+    expect(text.hitTestable(), findsOneWidget);
     final textRect = tester.getRect(text);
     final dragRect = tester.getRect(drag);
     expect(find.byTooltip('Delete step 1'), findsNothing);

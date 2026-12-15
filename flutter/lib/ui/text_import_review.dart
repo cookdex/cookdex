@@ -85,6 +85,7 @@ core.RecipeFields applyTextImportNames(
     source: fields.source,
     notes: fields.notes,
     steps: fields.steps,
+    nutrition: fields.nutrition,
     tags: (importTags ?? fields.tags).map((t) => name(t, true)).toList(),
     ingredients: accepted.isEmpty
         ? fields.ingredients

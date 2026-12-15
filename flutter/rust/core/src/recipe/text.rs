@@ -47,6 +47,16 @@ fn single(value: &str) -> Result<String> {
 }
 /// Human-share output deliberately excludes IDs, timestamps, revision/favorite.
 pub fn export_recipe(recipe: &Recipe) -> Result<String> {
+    export_recipe_inner(recipe).or_else(|error| {
+        if recipe.content.nutrition.is_none() {
+            return Err(error);
+        }
+        let mut without_nutrition = recipe.clone();
+        without_nutrition.content.nutrition = None;
+        export_recipe_inner(&without_nutrition)
+    })
+}
+fn export_recipe_inner(recipe: &Recipe) -> Result<String> {
     recipe.validate()?;
     let r = &recipe.content;
     let mut out = vec![HEADER.to_string()];
@@ -94,6 +104,11 @@ pub fn export_recipe(recipe: &Recipe) -> Result<String> {
             .join(" | ")
         ));
     }
+    if let Some(nutrition) = &r.nutrition
+        && let Ok(section) = nutrition.text_section(&r.ingredients)
+    {
+        out.push(format!("Section: {}", escape(&section)));
+    }
     if !r.source.is_empty() && !super::model::safe_source(&r.source) {
         // An empty trailing section has no ingredient rows in older readers.
         out.push(format!("{SOURCE_SECTION}{}", escape(&r.source)));
@@ -107,9 +122,27 @@ pub fn export_recipe(recipe: &Recipe) -> Result<String> {
         format!("Notes: {}", escape(&r.notes)),
         END.into(),
     ]);
-    Ok(out.join("\n"))
+    let text = out.join("\n");
+    bounded(&text, MAX_INPUT_BYTES)?;
+    Ok(text)
 }
 pub fn export_cookbook(recipes: &[Recipe]) -> Result<String> {
+    export_cookbook_inner(recipes).or_else(|error| {
+        if !recipes.iter().any(|r| r.content.nutrition.is_some()) {
+            return Err(error);
+        }
+        let without_nutrition: Vec<_> = recipes
+            .iter()
+            .map(|r| {
+                let mut r = r.clone();
+                r.content.nutrition = None;
+                r
+            })
+            .collect();
+        export_cookbook_inner(&without_nutrition)
+    })
+}
+fn export_cookbook_inner(recipes: &[Recipe]) -> Result<String> {
     if recipes.len() > MAX_ITEMS {
         return Err(error("Too many recipes."));
     }
@@ -183,6 +216,7 @@ fn import_strict(text: &str, now: &str) -> Result<ImportCandidates> {
         }
         reader.exact(HEADER)?;
         let mut content = WrittenRecipe {
+            nutrition: None,
             title: reader.take("Title: ")?,
             description: reader.take("Description: ")?,
             servings: reader.take("Servings: ")?,
@@ -206,6 +240,7 @@ fn import_strict(text: &str, now: &str) -> Result<ImportCandidates> {
         reader.blanks();
         reader.exact(INGREDIENTS)?;
         let mut section = String::new();
+        let mut nutrition_section = None;
         while reader.peek() != Some("Steps:") {
             let line = reader.next()?;
             if line.is_empty() {
@@ -213,6 +248,20 @@ fn import_strict(text: &str, now: &str) -> Result<ImportCandidates> {
             }
             if let Some(value) = line.strip_prefix("Section: ") {
                 section = single(value)?;
+                let remaining: Vec<_> = reader.lines[reader.position..]
+                    .iter()
+                    .copied()
+                    .filter(|s| !s.is_empty())
+                    .take(2)
+                    .collect();
+                let trailing = remaining.first() == Some(&"Steps:")
+                    || (remaining
+                        .first()
+                        .is_some_and(|s| s.starts_with(SOURCE_SECTION))
+                        && remaining.get(1) == Some(&"Steps:"));
+                if trailing && section.starts_with("Nutrition ") {
+                    nutrition_section = Some(section.clone());
+                }
                 if content.source.is_empty() && line.starts_with(SOURCE_SECTION) {
                     reader.blanks();
                     if reader.peek() == Some("Steps:") {
@@ -272,6 +321,7 @@ fn import_strict(text: &str, now: &str) -> Result<ImportCandidates> {
             .collect::<Result<Vec<_>>>()?;
         let mut recipe = Recipe::new(
             RecipeContent {
+                nutrition: None,
                 title: content.title,
                 description: content.description,
                 servings: content.servings,
@@ -286,6 +336,10 @@ fn import_strict(text: &str, now: &str) -> Result<ImportCandidates> {
             },
             now,
         )?;
+        if let Some(section) = nutrition_section {
+            recipe.content.nutrition =
+                super::nutrition::parse_text_section(&section, &recipe.content.ingredients)?;
+        }
         if reader.peek() == Some("Metadata:") {
             reader.next()?;
             recipe.created_at = reader.take("Created: ")?;
@@ -342,7 +396,9 @@ fn unfold_transport(text: &str) -> String {
             || line == "Metadata:"
             || line.starts_with("Ingredients (")
             || line.starts_with("- ")
-            || super::rx(r"^[0-9]+\.").is_match(line)
+            // A wrapped sub-one nutrient ("0.05 g") is continuation text,
+            // not a numbered direction. Real direction markers end in space.
+            || super::rx(r"^[0-9]+\.(?:\s|$)").is_match(line)
             || [
                 "Title:",
                 "Description:",

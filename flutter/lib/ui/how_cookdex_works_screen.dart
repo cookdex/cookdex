@@ -5,20 +5,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../app_platform.dart';
 import '../help_content.dart';
+import '../settings_platform.dart';
 import 'feedback.dart';
+import 'navigation_feedback.dart';
+
+Future<void> openHelpSection(
+  BuildContext context,
+  HelpSection section, {
+  Future<void> Function(String)? openUrl,
+}) => Navigator.of(context, rootNavigator: true).push<void>(
+  cookdexRoute<void>(
+    context,
+    builder: (_) => HowCookdexWorksScreen(
+      initialSection: section,
+      loadAppInfo: SettingsPlatform().appInfo,
+      openUrl: openUrl ?? NativeAppPlatform().openSource,
+    ),
+  ),
+);
 
 class HowCookdexWorksScreen extends StatefulWidget {
   const HowCookdexWorksScreen({
     super.key,
     required this.loadAppInfo,
     required this.openUrl,
-    this.openDataSection = false,
+    this.initialSection,
   });
 
   final Future<String> Function() loadAppInfo;
   final Future<void> Function(String) openUrl;
-  final bool openDataSection;
+  final HelpSection? initialSection;
 
   @override
   State<HowCookdexWorksScreen> createState() => _HowCookdexWorksScreenState();
@@ -26,14 +44,14 @@ class HowCookdexWorksScreen extends StatefulWidget {
 
 class _HowCookdexWorksScreenState extends State<HowCookdexWorksScreen> {
   bool _copying = false;
-  final _dataCard = GlobalKey();
+  final _initialCard = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    if (widget.openDataSection) {
+    if (widget.initialSection != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final card = _dataCard.currentContext;
+        final card = _initialCard.currentContext;
         if (card != null) Scrollable.ensureVisible(card);
       });
     }
@@ -89,15 +107,15 @@ class _HowCookdexWorksScreenState extends State<HowCookdexWorksScreen> {
                 ),
                 for (final section in helpSections)
                   Card(
-                    key: widget.openDataSection && section.id == dataHelp.id
-                        ? _dataCard
+                    key: section.id == widget.initialSection?.id
+                        ? _initialCard
                         : null,
                     clipBehavior: Clip.antiAlias,
                     child: ExpansionTile(
                       key: PageStorageKey('help-${section.id}'),
                       initiallyExpanded:
                           section.id ==
-                          (widget.openDataSection ? dataHelp.id : 'start'),
+                          (widget.initialSection?.id ?? 'start'),
                       title: Text(section.title),
                       expandedAlignment: Alignment.centerLeft,
                       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -167,6 +185,28 @@ class _HelpParagraph extends StatelessWidget {
 
   final String text;
 
+  Widget _copy(String value) {
+    if (!value.contains('⋮')) return Text(value);
+    final parts = value.split('⋮');
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0)
+              TextSpan(
+                text: String.fromCharCode(Symbols.more_vert.codePoint),
+                style: TextStyle(
+                  fontFamily: Symbols.more_vert.fontFamily,
+                  package: Symbols.more_vert.fontPackage,
+                ),
+              ),
+            TextSpan(text: parts[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final marker = RegExp(r'^(•|\d+\.) ').firstMatch(text);
@@ -175,13 +215,13 @@ class _HelpParagraph extends StatelessWidget {
       label: text,
       excludeSemantics: true,
       child: marker == null
-          ? Text(text)
+          ? _copy(text)
           : Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(marker.group(1)!),
                 const SizedBox(width: 8),
-                Expanded(child: Text(text.substring(marker.end))),
+                Expanded(child: _copy(text.substring(marker.end))),
               ],
             ),
     );

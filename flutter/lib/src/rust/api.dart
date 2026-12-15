@@ -9,10 +9,58 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `prompt_tags`, `service`, `sync_error`
+// These functions are ignored because they are not marked as `pub`: `nutrition_error`, `prompt_tags`, `service`, `sync_error`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProviderState`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
+
+Future<NutritionPresentation> nutritionPresentation({
+  required Nutrition nutrition,
+  required List<Ingredient> ingredients,
+  required String makes,
+  required int scaleHalfSteps,
+}) => RustLib.instance.api.crateApiNutritionPresentation(
+  nutrition: nutrition,
+  ingredients: ingredients,
+  makes: makes,
+  scaleHalfSteps: scaleHalfSteps,
+);
+
+Future<Nutrition?> applyNutritionEdit({
+  Nutrition? original,
+  required List<Ingredient> ingredients,
+  required String makes,
+  String? servingCount,
+  required bool perServing,
+  required List<String?> values,
+  required bool remove,
+  required bool confirm,
+}) => RustLib.instance.api.crateApiApplyNutritionEdit(
+  original: original,
+  ingredients: ingredients,
+  makes: makes,
+  servingCount: servingCount,
+  perServing: perServing,
+  values: values,
+  remove: remove,
+  confirm: confirm,
+);
+
+Future<bool> hasUsableSiteNutrition({Nutrition? nutrition}) =>
+    RustLib.instance.api.crateApiHasUsableSiteNutrition(nutrition: nutrition);
+
+/// Nutrition failure never prevents a readable message from being shared.
+Future<String?> nutritionShareLine({
+  required Nutrition nutrition,
+  required List<Ingredient> ingredients,
+}) => RustLib.instance.api.crateApiNutritionShareLine(
+  nutrition: nutrition,
+  ingredients: ingredients,
+);
+
+Future<List<BackupNutritionIssue>> backupNutritionIssues({
+  required List<int> bytes,
+}) => RustLib.instance.api.crateApiBackupNutritionIssues(bytes: bytes);
 
 Future<Amount> parseAmount({required String written}) =>
     RustLib.instance.api.crateApiParseAmount(written: written);
@@ -53,6 +101,10 @@ Future<ImportCandidates> parseText({required String text}) =>
 /// Apply Smart Import's written-recipe parser and canonical bounds before review.
 Future<Candidate> smartCreateCandidate({required String written}) =>
     RustLib.instance.api.crateApiSmartCreateCandidate(written: written);
+
+/// Check canonical fields without changing their text or writing a recipe.
+Future<void> validateRecipeFields({required RecipeFields fields}) =>
+    RustLib.instance.api.crateApiValidateRecipeFields(fields: fields);
 
 Future<ImportCandidates> inspectPage({
   required String html,
@@ -189,6 +241,12 @@ abstract class CoreSession implements RustOpaqueInterface {
     required Operation operation,
   });
 
+  Future<RestorePreview> previewRestoreWithNutritionChoice({
+    required List<int> bytes,
+    required List<String> withoutNutrition,
+    required Operation operation,
+  });
+
   Future<ShoppingRemovalPreview> previewShoppingRemoval({
     required int generation,
     required String id,
@@ -220,9 +278,18 @@ abstract class CoreSession implements RustOpaqueInterface {
 
   Future<bool> rollingSnapshotMaintenance();
 
+  Future<Uint8List> rollingSnapshotRestoreBytes({required String id});
+
   Future<LocalSnapshotListing> rollingSnapshots();
 
   Future<CollectionSnapshot> save({
+    required int generation,
+    Recipe? base,
+    required RecipeFields fields,
+    required Operation operation,
+  });
+
+  Future<CollectionSnapshot> savePreservingFields({
     required int generation,
     Recipe? base,
     required RecipeFields fields,
@@ -361,6 +428,30 @@ sealed class Amount with _$Amount {
   }) = Amount_Range;
   const factory Amount.toTaste() = Amount_ToTaste;
   const factory Amount.unspecified() = Amount_Unspecified;
+}
+
+class BackupNutritionIssue {
+  final String recipeId;
+  final String title;
+  final String message;
+
+  const BackupNutritionIssue({
+    required this.recipeId,
+    required this.title,
+    required this.message,
+  });
+
+  @override
+  int get hashCode => recipeId.hashCode ^ title.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupNutritionIssue &&
+          runtimeType == other.runtimeType &&
+          recipeId == other.recipeId &&
+          title == other.title &&
+          message == other.message;
 }
 
 class Candidate {
@@ -718,6 +809,157 @@ class Measure {
           unit == other.unit;
 }
 
+/// Detail/editor data only. Library summaries deliberately omit nutrition.
+class Nutrition {
+  final int version;
+  final String source;
+  final String basis;
+  final String? servings;
+  final int? kcal;
+  final int? proteinG;
+  final int? carbsG;
+  final int? fatG;
+  final int? fiberG;
+  final int? sodiumMg;
+  final String? portionLabel;
+  final String inputDigest;
+  final String? model;
+  final String? thinking;
+  final String? estimatedAt;
+
+  const Nutrition({
+    required this.version,
+    required this.source,
+    required this.basis,
+    this.servings,
+    this.kcal,
+    this.proteinG,
+    this.carbsG,
+    this.fatG,
+    this.fiberG,
+    this.sodiumMg,
+    this.portionLabel,
+    required this.inputDigest,
+    this.model,
+    this.thinking,
+    this.estimatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      version.hashCode ^
+      source.hashCode ^
+      basis.hashCode ^
+      servings.hashCode ^
+      kcal.hashCode ^
+      proteinG.hashCode ^
+      carbsG.hashCode ^
+      fatG.hashCode ^
+      fiberG.hashCode ^
+      sodiumMg.hashCode ^
+      portionLabel.hashCode ^
+      inputDigest.hashCode ^
+      model.hashCode ^
+      thinking.hashCode ^
+      estimatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Nutrition &&
+          runtimeType == other.runtimeType &&
+          version == other.version &&
+          source == other.source &&
+          basis == other.basis &&
+          servings == other.servings &&
+          kcal == other.kcal &&
+          proteinG == other.proteinG &&
+          carbsG == other.carbsG &&
+          fatG == other.fatG &&
+          fiberG == other.fiberG &&
+          sodiumMg == other.sodiumMg &&
+          portionLabel == other.portionLabel &&
+          inputDigest == other.inputDigest &&
+          model == other.model &&
+          thinking == other.thinking &&
+          estimatedAt == other.estimatedAt;
+}
+
+class NutritionPresentation {
+  final String source;
+  final String sourceLabel;
+  final String staleReason;
+  final bool hasPerServing;
+  final bool hasWholeRecipe;
+  final List<String> perServing;
+  final List<String> wholeRecipe;
+  final List<String> perServingInputs;
+  final List<String> wholeRecipeInputs;
+  final String? servings;
+  final String? scaledServings;
+  final String? portionLabel;
+  final String summary;
+  final String? kcal;
+  final String inputDigest;
+
+  const NutritionPresentation({
+    required this.source,
+    required this.sourceLabel,
+    required this.staleReason,
+    required this.hasPerServing,
+    required this.hasWholeRecipe,
+    required this.perServing,
+    required this.wholeRecipe,
+    required this.perServingInputs,
+    required this.wholeRecipeInputs,
+    this.servings,
+    this.scaledServings,
+    this.portionLabel,
+    required this.summary,
+    this.kcal,
+    required this.inputDigest,
+  });
+
+  @override
+  int get hashCode =>
+      source.hashCode ^
+      sourceLabel.hashCode ^
+      staleReason.hashCode ^
+      hasPerServing.hashCode ^
+      hasWholeRecipe.hashCode ^
+      perServing.hashCode ^
+      wholeRecipe.hashCode ^
+      perServingInputs.hashCode ^
+      wholeRecipeInputs.hashCode ^
+      servings.hashCode ^
+      scaledServings.hashCode ^
+      portionLabel.hashCode ^
+      summary.hashCode ^
+      kcal.hashCode ^
+      inputDigest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NutritionPresentation &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          sourceLabel == other.sourceLabel &&
+          staleReason == other.staleReason &&
+          hasPerServing == other.hasPerServing &&
+          hasWholeRecipe == other.hasWholeRecipe &&
+          perServing == other.perServing &&
+          wholeRecipe == other.wholeRecipe &&
+          perServingInputs == other.perServingInputs &&
+          wholeRecipeInputs == other.wholeRecipeInputs &&
+          servings == other.servings &&
+          scaledServings == other.scaledServings &&
+          portionLabel == other.portionLabel &&
+          summary == other.summary &&
+          kcal == other.kcal &&
+          inputDigest == other.inputDigest;
+}
+
 class PastedIngredient {
   final Ingredient ingredient;
   final String original;
@@ -878,6 +1120,7 @@ class RecipeFields {
   final String notes;
   final List<Ingredient> ingredients;
   final List<String> steps;
+  final Nutrition? nutrition;
 
   const RecipeFields({
     required this.title,
@@ -891,6 +1134,7 @@ class RecipeFields {
     required this.notes,
     required this.ingredients,
     required this.steps,
+    this.nutrition,
   });
 
   @override
@@ -905,7 +1149,8 @@ class RecipeFields {
       tags.hashCode ^
       notes.hashCode ^
       ingredients.hashCode ^
-      steps.hashCode;
+      steps.hashCode ^
+      nutrition.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -922,7 +1167,8 @@ class RecipeFields {
           tags == other.tags &&
           notes == other.notes &&
           ingredients == other.ingredients &&
-          steps == other.steps;
+          steps == other.steps &&
+          nutrition == other.nutrition;
 }
 
 class RecipeSummary {
@@ -1002,6 +1248,7 @@ class RestoreReport {
   final int updated;
   final int skipped;
   final List<String> conflicts;
+  final List<String> preservedNutrition;
 
   const RestoreReport({
     required this.shoppingSetup,
@@ -1009,6 +1256,7 @@ class RestoreReport {
     required this.updated,
     required this.skipped,
     required this.conflicts,
+    this.preservedNutrition = const [],
   });
 
   @override
@@ -1017,7 +1265,8 @@ class RestoreReport {
       added.hashCode ^
       updated.hashCode ^
       skipped.hashCode ^
-      conflicts.hashCode;
+      conflicts.hashCode ^
+      preservedNutrition.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1028,7 +1277,8 @@ class RestoreReport {
           added == other.added &&
           updated == other.updated &&
           skipped == other.skipped &&
-          conflicts == other.conflicts;
+          conflicts == other.conflicts &&
+          preservedNutrition == other.preservedNutrition;
 }
 
 class ScaledRecipeView {

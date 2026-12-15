@@ -4,6 +4,7 @@ import 'package:cookdex/ui/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 const _actions = [
   'Sync settings',
@@ -26,6 +27,8 @@ SettingsScreen _screen({
   bool busy = false,
   bool isAndroid = true,
   void Function(String)? onAction,
+  bool stepTimers = true,
+  ValueChanged<bool>? onStepTimers,
   bool shoppingKeepAwake = false,
   ValueChanged<bool>? onShoppingKeepAwake,
   double recipeTextScale = 1,
@@ -55,6 +58,8 @@ SettingsScreen _screen({
     onHowCookdexWorks: action('How cookdex works'),
     onGitHub: action('cookdex on GitHub'),
     onShareCookdex: action('Share cookdex'),
+    stepTimers: stepTimers,
+    onStepTimers: onStepTimers,
     shoppingKeepAwake: shoppingKeepAwake,
     onShoppingKeepAwake: onShoppingKeepAwake ?? (_) {},
     recipeTextScale: recipeTextScale,
@@ -111,7 +116,69 @@ ListTile _tile(WidgetTester tester, String label) => tester.widget<ListTile>(
   find.ancestor(of: find.text(label), matching: find.byType(ListTile)).first,
 );
 
+SwitchListTile _toggle(WidgetTester tester, String label) =>
+    tester.widget<SwitchListTile>(
+      find.ancestor(
+        of: find.text(label),
+        matching: find.byType(SwitchListTile),
+      ),
+    );
+
 void main() {
+  for (final isAndroid in [true, false]) {
+    final platform = isAndroid ? 'Android' : 'Windows';
+    testWidgets('$platform Step timers defaults on immediately after Library', (
+      tester,
+    ) async {
+      await _pump(tester, _screen(isAndroid: isAndroid));
+      expect(_toggle(tester, 'Step timers').value, isTrue);
+      expect(
+        tester.getTopLeft(find.text('Library')).dy,
+        lessThan(tester.getTopLeft(find.text('Cook mode')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Cook mode')).dy,
+        lessThan(tester.getTopLeft(find.text('Step timers')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Step timers')).dy,
+        lessThan(tester.getTopLeft(find.text('Backup & restore')).dy),
+      );
+      final tile = _toggle(tester, 'Step timers');
+      expect((tile.secondary! as Icon).icon, Symbols.timer);
+      expect(
+        (tile.subtitle! as Text).data,
+        'Tap times in Cook mode steps to start timers',
+      );
+      expect(tile.onChanged, isNull);
+    });
+
+    testWidgets('$platform Step timers calls back off and on', (tester) async {
+      var stepTimers = true;
+      final changes = <bool>[];
+      await _pump(
+        tester,
+        StatefulBuilder(
+          builder: (context, setState) => _screen(
+            isAndroid: isAndroid,
+            stepTimers: stepTimers,
+            onStepTimers: (value) {
+              changes.add(value);
+              setState(() => stepTimers = value);
+            },
+          ),
+        ),
+      );
+      for (final expected in [false, true]) {
+        await tester.tap(find.text('Step timers'));
+        await tester.pumpAndSettle();
+        expect(stepTimers, expected);
+        expect(_toggle(tester, 'Step timers').value, expected);
+      }
+      expect(changes, [false, true]);
+    });
+  }
+
   testWidgets('Theme offers System, Light and Dark and returns the choice', (
     tester,
   ) async {
@@ -189,6 +256,9 @@ void main() {
       'Settings',
       'Sync',
       'Kitchen phone · Last synced today',
+      'Cook mode',
+      'Step timers',
+      'Tap times in Cook mode steps to start timers',
       'Backup & restore',
       ..._actions.skip(1),
       'Smart features',
@@ -207,9 +277,9 @@ void main() {
     expect(
       find.text(
         'Android can back up your recipes to your Google account with encryption. Optional encrypted LAN sync '
-        'connects paired devices. When you use Smart Import with AI or Smart Create, '
-        'selected inputs are sent to Google. Link imports contact '
-        'recipe websites. Update checks contact GitHub.',
+        'connects paired devices. Smart Import with AI, Smart Create, Sous Chef, '
+        'nutrition estimates and Test key contact Google’s Gemini. '
+        'Link imports contact recipe websites. Update checks contact GitHub.',
       ),
       findsOneWidget,
     );
@@ -309,20 +379,21 @@ void main() {
   );
 
   testWidgets('busy disables actions and preference controls', (tester) async {
-    await _pump(tester, _screen(busy: true, onAction: (_) {}));
+    await _pump(
+      tester,
+      _screen(busy: true, onAction: (_) {}, onStepTimers: (_) {}),
+    );
     for (final label in [..._actions, 'Recipe text size']) {
       await _reveal(tester, label);
       expect(_tile(tester, label).onTap, isNull);
     }
-    for (final label in ['Keep shopping screen awake', 'Wallpaper colors']) {
+    for (final label in [
+      'Step timers',
+      'Keep shopping screen awake',
+      'Wallpaper colors',
+    ]) {
       await _reveal(tester, label);
-      final switchTile = tester.widget<SwitchListTile>(
-        find.ancestor(
-          of: find.text(label),
-          matching: find.byType(SwitchListTile),
-        ),
-      );
-      expect(switchTile.onChanged, isNull);
+      expect(_toggle(tester, label).onChanged, isNull);
     }
   });
 
@@ -380,6 +451,15 @@ void main() {
     await _reveal(tester, 'Appearance');
     expect(find.text('Recipe text size'), findsOneWidget);
     expect(find.text('Wallpaper colors'), findsNothing);
+    await _reveal(tester, '0.9.0+9001');
+    expect(
+      find.textContaining(
+        'Recipes are stored on this device. Optional encrypted LAN sync '
+        'connects paired devices. Smart Import with AI, Smart Create, Sous Chef, '
+        'nutrition estimates and Test key contact Google’s Gemini.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('320dp with double text wraps and keeps all settings reachable', (

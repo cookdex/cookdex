@@ -37,10 +37,23 @@ struct PhoneLibrary {
 
 pub fn encode(db: &mut Connection) -> Result<Vec<u8>, String> {
     let tx = db.transaction().map_err(err)?;
-    let snapshot = storage::snapshot(&tx)?;
-    let mut history = export(&tx)?;
+    let bytes = encode_connection(&tx, false)?;
+    tx.commit().map_err(err)?;
+    Ok(bytes)
+}
+
+/// The pre-migration v1 archive retains complete historical payloads. It is
+/// prepared under the migration's write reservation without changing any rows.
+pub(crate) fn encode_connection(db: &Connection, legacy: bool) -> Result<Vec<u8>, String> {
+    if legacy {
+        let events = read_events(db)?;
+        validate_events(&events)?;
+        validate_legacy_events(&events)?;
+    }
+    let snapshot = storage::snapshot(db)?;
+    let mut history = export(db)?;
     let selected = {
-        let mut query = tx
+        let mut query = db
             .prepare("SELECT recipe_id,revision_id FROM heads")
             .map_err(err)?;
         query
@@ -74,22 +87,41 @@ pub fn encode(db: &mut Connection) -> Result<Vec<u8>, String> {
         return Err("Missing recipe history.".into());
     }
     for event in &mut history.events {
-        if event.recipe.is_some() && !keep.contains(&event.id) {
+        if !legacy && event.recipe.is_some() && !keep.contains(&event.id) {
             event.recipe_digest = payload_digest(event)?;
             event.recipe = None;
         }
     }
+    if legacy {
+        history.version = 5;
+    }
     let library = PhoneLibrary {
-        version: 1,
+        version: if legacy { 1 } else { 2 },
         history,
         selected,
         shopping: serde_json::from_value(json!(snapshot.book.shopping)).map_err(err)?,
         shopping_setup: snapshot.book.shopping_setup,
     };
-    tx.commit().map_err(err)?;
+    let raw = serde_json::to_vec(&library).map_err(err)?;
+    if raw.len() > RAW_LIMIT {
+        return Err("Phone backup exceeds its limit.".into());
+    }
     let mut writer = GzEncoder::new(Vec::new(), Compression::default());
-    serde_json::to_writer(&mut writer, &library).map_err(err)?;
+    std::io::Write::write_all(&mut writer, &raw).map_err(err)?;
     writer.finish().map_err(err)
+}
+
+fn validate_legacy_events(events: &[Event]) -> Result<(), String> {
+    for event in events {
+        if let Some(recipe) = &event.recipe {
+            if !matches!(recipe["schemaVersion"].as_u64(), Some(1 | 2))
+                || recipe.get("nutrition").is_some()
+            {
+                return Err("Unsupported recipe in legacy phone backup.".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn restore(db: &mut Connection, bytes: &[u8]) -> Result<(), String> {
@@ -104,9 +136,16 @@ pub fn restore(db: &mut Connection, bytes: &[u8]) -> Result<(), String> {
     if raw.len() > RAW_LIMIT {
         return Err("Phone backup exceeds its limit.".into());
     }
-    let library: PhoneLibrary = serde_json::from_slice(&raw).map_err(err)?;
-    if library.version != 1 {
-        return Err("Unsupported phone backup.".into());
+    let mut library: PhoneLibrary = serde_json::from_slice(&raw).map_err(err)?;
+    match (library.version, library.history.version) {
+        (1, 5) => {
+            validate_legacy_events(&library.history.events)?;
+            // Only this offline adapter accepts history 5. Event payloads,
+            // identities and digests remain untouched; live sync still gates 6.
+            library.history.version = VERSION;
+        }
+        (2, 6) => (),
+        _ => return Err("Unsupported phone backup.".into()),
     }
     validate_packet(&library.history)?;
     let (events, heads) = graph(library.history.events)?;

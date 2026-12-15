@@ -7,7 +7,7 @@ import 'yield_presentation.dart';
 
 /// A readable message from saved fields, independent of the recipe's view scale.
 /// Recipe files continue to use the core's exact Text v1 exporter.
-String recipeShareText(Recipe recipe) {
+String recipeShareText(Recipe recipe, {String? nutritionLine}) {
   final fields = recipe.fields;
   final blocks = <String>[_plain(fields.title)];
   if (fields.description.trim().isNotEmpty) {
@@ -67,6 +67,9 @@ String recipeShareText(Recipe recipe) {
     blocks.add(
       'Source: ${webSourceUri(source) == null ? _plain(source) : source}',
     );
+  }
+  if (nutritionLine != null && nutritionLine.isNotEmpty) {
+    blocks.add(nutritionLine);
   }
   return blocks.join('\n\n');
 }

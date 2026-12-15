@@ -12,6 +12,8 @@ internal object PhoneSettings {
         "youtubeWatchModel" to Kind.TEXT, "saveImportPhotos" to Kind.BOOLEAN,
         "checkUpdatesAutomatically" to Kind.BOOLEAN, "smartCreate" to Kind.OBJECT,
         "keptSeparate" to Kind.OBJECT,
+        "estimateNutrition" to Kind.BOOLEAN, "nutritionModel" to Kind.TEXT,
+        "nutritionThinking" to Kind.TEXT, "nutritionUsesRecommended" to Kind.BOOLEAN,
     )
     private val create = mapOf(
         "staples" to Kind.NAMES, "avoid" to Kind.NAMES, "otherPreferences" to Kind.TEXT,

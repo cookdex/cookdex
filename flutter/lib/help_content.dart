@@ -1,5 +1,6 @@
 /// All reader-facing help copy lives here. Update this when typical users need new guidance.
-/// Google setup/data-use sources verified 2026-11-12; model availability 2026-11-22.
+/// Google setup verified 2026-11-12; data-use terms 2026-12-04;
+/// model availability 2026-11-22; prepaid billing terms 2026-12-13.
 class HelpLink {
   const HelpLink(this.label, this.url);
   final String label;
@@ -35,6 +36,46 @@ const helpCopyAppInfo = 'Copy app info';
 const helpAppInfoCopied = 'App info copied';
 const helpAppInfoFailure = 'Could not copy app info. Please try again.';
 const helpLinkFailure = 'Could not open the link. Please try again.';
+const modelHelp = HelpSection(
+  'models',
+  'Choosing models and thinking',
+  [
+    'Each Smart feature has its own model and thinking settings in Settings > Smart features. The defaults work with a free Gemini key. For the best results, use a paid key with Gemini 4 Hydrogen.',
+  ],
+  groups: [
+    HelpGroup('Models', [
+      '• Gemini 3.5 Flash-Lite (the default): fastest and cheapest. Good at straightforward jobs, with shorter answers. The only model that stays usable on a free key.',
+      '• Gemini 4 Hydrogen: the most capable. Better with photos, vague recipes and tricky questions. A little slower, and three to five times the cost of Flash-Lite per use.',
+    ]),
+    HelpGroup('Thinking', [
+      'Thinking is how much the model works through a job before it answers. More thinking is slower and costs more, and is usually more careful.',
+      '• Default thinking asks Gemini to use the model’s usual level. Reset to default, then Save, restores cookdex’s choices.',
+      '• Minimal thinking: almost none. Fastest. Only Flash-Lite has it.',
+      '• Low thinking: a quick look. Enough for copying a recipe.',
+      '• Medium thinking: balanced. Good for chat.',
+      '• High thinking: the most careful. Best for nutrition and for writing recipes.',
+    ]),
+    HelpGroup('Recommended with a paid key', [
+      '• Recipe import: Gemini 4 Hydrogen, Low thinking. Importing is mostly careful copying, and Hydrogen reads photos and handwriting better. Watching a YouTube video always uses Gemini 3.8 Flash, whatever Recipe import is set to.',
+      '• Nutrition estimates: Gemini 4 Hydrogen, High thinking. Hydrogen is better at guessing amounts a recipe leaves out, like how much meat is on a whole chicken.',
+      '• Smart Create (Photo recognition, Recipe ideas and Full recipe): Gemini 4 Hydrogen, High thinking. Inventing a recipe that works, and spotting ingredients in a photo, gain the most from a smarter model and more thinking.',
+      '• Sous Chef Chat: Gemini 4 Hydrogen, Medium thinking. In testing it answered as well as High, and faster.',
+      '• Make it a recipe: Gemini 4 Hydrogen, High thinking. Rewriting a whole recipe precisely is worth the extra thinking.',
+      'With a free key, keep the defaults: Gemini 3.5 Flash-Lite, with Low thinking for Recipe import and High thinking for everything else.',
+    ]),
+    HelpGroup('Free and paid keys', [
+      "Both models work with a free key, but Google's free limits are tight. In testing, Hydrogen ran into them after a few requests, so you'd see Try again a lot. Flash-Lite stays usable.",
+      "A paid key isn't a subscription: there's no monthly fee, and you pay only for what you use. To start, Google usually asks for a prepayment of at least \$5, and your use comes out of that credit. Unused credit expires after a year and usually can't be refunded. Rough costs per use (December 2026):",
+      '• A Sous Chef reply: about 1 cent on Hydrogen, a third of a cent on Flash-Lite.',
+      '• A nutrition estimate: about 3 cents on Hydrogen, 1 cent on Flash-Lite.',
+      '• Importing from a long video costs the most.',
+      'For most people that comes to a few dollars a month or less, even on Hydrogen. Prices are set by Google and can change: ai.google.dev/pricing.',
+      "A paid key also gets much higher limits, and Google doesn't use what you send to improve its products. On a free key, it may, and people may review it.",
+      'To make your key paid, set up billing for its project in Google AI Studio. The same key keeps working.',
+      'You can also enter another Gemini model ID. cookdex is tested with the two listed models.',
+    ]),
+  ],
+);
 const dataHelpTitle = 'What’s kept and what’s sent';
 const googleDataTerms = HelpLink(
   'Google’s Gemini API terms',
@@ -45,7 +86,9 @@ const dataHelp = HelpSection(
   dataHelpTitle,
   [
     'cookdex collects no data for itself. There’s no account, advertising, analytics or tracking, and reading and cooking stay on your device. Here’s when cookdex uses a connection or makes a copy.',
-    '• Smart Import with AI, Smart Create and Test key contact Google’s Gemini. cookdex reads its own recipe files locally.',
+    '• Smart Import with AI, Smart Create, Sous Chef, nutrition estimates and Test key contact Google’s Gemini. cookdex reads its own recipe files locally.',
+    '• When you message Sous Chef, Gemini gets the recipe, including notes, source, tags and any nutrition in the recipe text. It also gets your scale, any active Cook step, kitchen notes, the conversation and up to four of the latest chat photos.',
+    '• Make it a recipe sends Gemini the recipe and chat text, including scales and steps. It includes your choice of a new recipe or an update and any changes you picked. It leaves out the recipe’s nutrition fields. Photos and kitchen notes aren’t attached separately. The chat may still mention them.',
     '• Importing from a website or YouTube downloads the page from that site.',
     '• Sync sends recipe changes to your paired devices over an encrypted local connection.',
     '• Checking for updates asks GitHub for the latest version.',
@@ -56,12 +99,13 @@ const dataHelp = HelpSection(
       'Your library holds your recipes, with their ingredients, tags, notes, sources and favorites. It also keeps your shopping list, aisles and the aisle you chose for each ingredient. Recipe history, conflicts, the previous save and snapshots help recover changes.',
       'cookdex also remembers your latest search, filters, sort order, reading places, appearance settings, spellings kept separate, Smart feature choices and update-check history. Pairing saves device names, IDs, local addresses, pairing keys and sync status.',
       'Editor drafts and Smart Import drafts started in cookdex can survive a restart, including pasted text, links and prepared photos. Android keeps full-size import photos temporarily. On Android 10 or later, Save photos to device puts copies in Pictures/cookdex when you save the recipe. Smart Create ideas and kitchen photos are kept for the current session.',
+      'Sous Chef chats, photos and unsaved recipe reviews stay in memory until cookdex closes. Sync and backups leave out your kitchen notes and Sous Chef settings.',
       'Last Smart Import and Last Smart Create keep a record of the latest recorded AI work for each feature: the time, model, instructions, replies and checks. A reply can repeat your recipe or ingredients. The next recorded request for that feature replaces its record.',
       'Your library and drafts are ordinary files in cookdex’s storage. Android Keystore protects the saved Gemini key on Android, and Credential Manager on Windows. cookdex sends the key only to Google, over an encrypted connection.',
     ]),
     HelpGroup('What Smart Import sends', [
       '• Text: cookdex reads its own recipe files itself. Other text you paste or open goes to Gemini if you have a key. Without one, cookdex reads it on your device. Choosing Try Smart Import on a part cookdex couldn’t read sends just that part.',
-      '• Websites: your device downloads the page, so the site sees the page address and your internet address. With Use AI for this link off, cookdex reads the built-in recipe details itself. With it on, Gemini gets the final page address, the built-in recipe details and the page’s readable text, which can include writing outside the recipe.',
+      '• Websites: your device downloads the page, so the site sees the page address and your internet address. With Use AI for this link off, cookdex reads the built-in recipe details itself. Estimate nutrition can still send the recipe to Gemini if nutrition is missing. With Use AI for this link on, Gemini gets the final page address, the built-in recipe details and the page’s readable text, which can include writing outside the recipe.',
       '• Blocked websites: if a public recipe site blocks your device and Use AI for this link is on, cookdex sends the link to Google so Gemini can try opening the page itself.',
       '• Photos: Gemini gets copies of the photos you choose, resized as needed and saved as fresh JPEGs without location or camera details. Anything visible in a photo is still visible to Google.',
       '• YouTube: your device opens the video page. Gemini gets the title and whole description to look for a written recipe or a recipe link, plus the video address for a written recipe. For a linked recipe, cookdex downloads that page and sends its contents, its final address and the video title. To watch a confirmed public video, Gemini gets the video link, title, whole description and any confirmed ingredient lines. If cookdex can’t confirm the video is public and you choose Watch anyway, Gemini gets only the video link and watching instructions.',
@@ -73,6 +117,11 @@ const dataHelp = HelpSection(
       '• Getting a recipe sends the chosen idea with its ingredients, servings, mood, foods to avoid, other preferences and your library’s tag names.',
       '• Each request also includes cookdex’s instructions and your model choices.',
       'Test key asks Gemini to reply “OK” using your Smart Import model. It sends no recipes, photos, drafts or tags. Saving or removing the key happens only on your device.',
+    ]),
+    HelpGroup('What nutrition estimates send', [
+      'With Estimate nutrition on, cookdex can ask Gemini for missing nutrition during Smart Import review. After you save a Sous Chef recipe, the same switch lets cookdex fill in missing nutrition or update an AI estimate. Saving a Smart Create recipe or asking for an estimate can send a request even with the switch off.',
+      'An estimate sends the recipe’s title, ingredients (including amounts, units, preparation notes and optional labels), servings and steps to Gemini, along with cookdex’s instructions, a common-food catalog and your nutrition model and thinking choices. It does not send the original photos, webpage, Source or Notes.',
+      'The catalog contains food names and identifiers. USDA nutrient values stay in the app; Gemini matches foods and estimates amounts, and cookdex calculates matched contributions locally. Other foods use Gemini’s estimates.',
     ]),
     HelpGroup(
       'How Google uses what you send',
@@ -87,7 +136,7 @@ const dataHelp = HelpSection(
     HelpGroup('Other connections and copies', [
       '• Sync exchanges recipe changes, favorites and deletions with your paired devices over an encrypted local connection. Finding devices uses device IDs on your network.',
       '• Check for updates asks GitHub for the latest release. GitHub sees your internet address and an update request. The version comparison happens on your device. Opening a source, help or download link takes you to that site in your browser or its associated app.',
-      '• Share hands the recipe text or file, including notes and source, to the app you choose. Sharing a file makes a temporary local copy.',
+      '• Share sends the recipe text or file to the app you choose. It can include notes, source and nutrition. Sharing a file makes a temporary local copy.',
       '• Save list as text exports shopping items, checkmarks, amounts and recipe names. Copy AI prompt copies only the instructions and suggested tags, and makes no AI request.',
       '• Snapshots and recipe ZIPs contain your recipes, favorites and aisle setup, without your Gemini key, pairings, drafts or shopping list. A readable cookbook is a text file. Anyone with these files can read them.',
       '• Android backup and direct phone transfer can copy your recipes, shopping list, aisles and everyday settings. They leave out your Gemini key, pairings, drafts, snapshots, Last Smart Import, Last Smart Create and import photos.',
@@ -108,7 +157,7 @@ const helpSections = <HelpSection>[
   HelpSection('start', 'Getting started', [
     'cookdex keeps your recipe book on your own devices. There’s no account, and reading, cooking and editing work offline.',
     '1. Add your first recipe with Write a recipe, Smart Import or Smart Create. Smart Import can read a website, a YouTube video or text, and on Android it can also read recipe photos. Smart Create suggests dishes from what you have.',
-    '2. For AI help reading recipes and suggesting dishes, add a Gemini key. See Your Gemini key.',
+    '2. For AI help importing recipes, suggesting dishes, answering cooking questions or estimating nutrition, add a Gemini key. See Your Gemini key.',
     '3. To keep the same recipe book on your other devices, pair them. See Syncing your devices.',
     'cookdex collects no data for itself, and there are no ads, analytics or tracking. Nothing leaves your device unless you use a feature that needs it, like Smart Import or sync, or have Android backup turned on. See What’s kept and what’s sent.',
   ]),
@@ -135,6 +184,7 @@ const helpSections = <HelpSection>[
       'On Android, you can also share a page, text or photos from another app straight to cookdex.',
       'Always check the recipe against the original before saving. “AI guess” and “AI-written” mark the parts the AI estimated, filled in or rewrote.',
       'When you start in Smart Import, your link, text and photos stay as a draft, even after a restart, until you save the imported recipe or choose Clear draft.',
+      'Smart Import keeps nutrition it can read from a website. With Estimate nutrition on, it uses one extra Gemini request when usable nutrition is missing. This also applies when Use AI for this link is off. You can turn Estimate nutrition off in Smart Import settings. The same switch controls automatic estimates for Sous Chef.',
     ],
     groups: [
       HelpGroup('Websites', [
@@ -169,7 +219,7 @@ const helpSections = <HelpSection>[
       '2. With ingredients or photos, Check lets you review ingredients and staples, tap foods to use up first, and include uncertain finds. A mood on its own goes straight to ideas.',
       '3. With ingredients or photos, Get ideas shows what you can make now and what needs a few more ingredients. With a mood alone, it suggests varied home-cooked dishes for that mood, meal and effort, without limiting the shopping list.',
       '4. Get the recipe writes the full recipe. Check the amounts and times before saving. A note flags ingredient or amount changes cookdex finds when it compares the recipe with the idea.',
-      '• Calories on an idea are a rough estimate per serving. The calories and any suggested labels, like High protein, aren’t saved with the recipe.',
+      '• Nutrition on an idea is a rough estimate per serving. It isn’t saved with the recipe. After Save, Smart Create makes a separate Gemini request using the recipe’s final amounts and adds the estimate when it is ready. The Estimate nutrition switch applies to Smart Import and Sous Chef. Suggested labels, like High protein, stay on the idea.',
       '• To aim for a calorie range, high protein or meal prep, say so in your mood or in Other preferences.',
       '• New ideas avoids repeating earlier titles. You can keep browsing ideas while a recipe is on its way.',
       '• You’ll need lists what you’d have to buy. To shop for an idea, get the recipe, save it, and add to your shopping list from there.',
@@ -180,7 +230,7 @@ const helpSections = <HelpSection>[
         '• Foods to avoid blocks ideas and recipes when cookdex recognizes a food you listed. For allergies, check the ingredients yourself. For example, pesto may contain nuts even if the recipe never mentions them.',
         '• Use Other preferences for guidance, like “no egg-heavy dishes”. Gemini tries to follow it, but cookdex doesn’t check the result against it.',
         '• Staples are things you always keep, like salt and oil. Smart Create and the shopping list use the same Staples list. They don’t count toward Items to buy per idea, which limits how many extra items an idea can need when you start with ingredients or photos.',
-        '• Model and thinking lets you choose a model for each step. The recommended choice is Gemini 3.5 Flash-Lite with High thinking. Reset to recommended, then Save, restores it. If a model needs billing, Use Flash-Lite switches that step to the recommended choice and retries it.',
+        '• Model and thinking lets you choose a model for each step. The default is Gemini 3.5 Flash-Lite with High thinking. Reset to default, then Save, restores it. If a model needs billing, Use Flash-Lite switches that step to the default and retries it.',
       ]),
     ],
   ),
@@ -188,14 +238,14 @@ const helpSections = <HelpSection>[
     'smart',
     'Your Gemini key',
     [
-      'Smart Import’s AI help and Smart Create use your own Gemini API key from Google. A key is like a password that lets cookdex ask Google for help, so keep it private. Google requires users to be at least 18 and limits AI Studio and the API to professional or business development. Google requires paid services when an app using the API is offered in the European Economic Area, Switzerland or the UK.',
+      'Smart Import with AI, Smart Create, Sous Chef and nutrition estimates use your own Gemini API key from Google. A key is like a password that lets cookdex ask Google for help, so keep it private. Google requires users to be at least 18 and limits AI Studio and the API to professional or business development. Google requires paid services when an app using the API is offered in the European Economic Area, Switzerland or the UK.',
       '1. Open Google AI Studio with the button below and sign in with your Google account.',
       '2. Open API Keys and create a key, or copy the one that’s already there.',
       '3. In cookdex, open Settings > Smart features > Gemini key, paste the key and choose Save. Test key checks that it works.',
-      'A free key works with the default models in Smart Import and Smart Create. A paid key unlocks stronger models, which help most with photos, and YouTube watching. The free tier has usage limits; if you reach one, try again later. Google’s unpaid data-use terms allow it to use requests and replies to improve products, including through human review. See What’s kept and what’s sent for regional differences.',
+      'A free key works with Flash-Lite and Hydrogen, but free keys have usage limits and Hydrogen reaches them quickly. If you reach one, try again later. Watching YouTube videos may need a paid key. On a free Gemini key, Google may use what you send to improve its products, and people may review it. Paid keys aren’t used that way. See What’s kept and what’s sent for regional differences.',
       'Add the key on each device where you want AI help. It’s never included in backups, exports or sync.',
-      'In Smart Import settings, Model and thinking chooses how Gemini reads text, websites and photos. The recommended choice is Gemini 3.5 Flash-Lite with Low thinking. YouTube’s written recipes use that choice too; watching stays on Gemini 3.8 Flash. More thinking can take longer and use more of your quota.',
-      'Both Smart features let you enter a custom model ID. If it can’t handle a request, choose a model that can. Reset to recommended, then Save, restores the recommended model and thinking. Android backup and phone transfer can restore Smart feature choices. Recipe ZIPs and sync don’t include them.',
+      'In Smart Import settings, Model and thinking chooses how Gemini reads text, websites and photos. The default is Gemini 3.5 Flash-Lite with Low thinking. YouTube’s written recipes use your selection too. Watching always uses Gemini 3.8 Flash. More thinking can take longer and use more of your quota.',
+      'Each Smart feature lets you enter a custom model ID. If it can’t handle a request, choose a model that can. Reset to default, then Save, restores the default model and thinking. Android backup and phone transfer can restore Smart Import, Smart Create and nutrition settings. Sous Chef settings stay on this device. Recipe ZIPs and sync leave out all these settings.',
     ],
     links: [
       HelpLink('Open Google AI Studio', 'https://aistudio.google.com/apikey'),
@@ -205,6 +255,7 @@ const helpSections = <HelpSection>[
       ),
     ],
   ),
+  modelHelp,
   HelpSection('finding', 'Finding recipes', [
     '• With several words, search shows recipes matching the most words first. It also handles accents, plurals, punctuation, common ingredient names and small typos.',
     '• Search in lets you choose which parts of a recipe to search. Reset restores the usual fields and keeps your search words and filters.',
@@ -219,6 +270,33 @@ const helpSections = <HelpSection>[
     '• Tap a step to jump to it. If you scroll away, tap the step counter in the middle to bring the current step back into view.',
     '• Tap Cooking at the top to return to where you were reading. Reopen Cook to pick up at your step.',
     '• Your step and ingredient checks are remembered until you restart the app.',
+    'Times in Cook mode steps, like 10 minutes, start a timer when you tap them. For a range like 25–30 minutes, the timer starts at 25 so you can check early, and offers the extra 5 when it rings. You can turn this off with Step timers in Settings.',
+    '• Running timers sit above Back and Next. Tap one to pause it, add a minute or cancel it.',
+    '• To time something else, tap + beside your timers, or Add a timer in the ⋮ menu.',
+    '• On Android, a finished timer can ring with the screen off or cookdex closed. Allow notifications and exact alarms for cookdex. If either is off, timers only ring while cookdex is open. Restarting your phone clears running timers.',
+    '• On Android, choose the timer sound and volume in Settings > Cook mode. Volume is relative to your phone’s alarm volume. Let go of the slider to hear it. Timers still ring on silent and follow Do Not Disturb’s alarm setting.',
+    '• On Windows, timers ring while cookdex is open.',
+  ]),
+  HelpSection('sous-chef', 'Sous Chef', [
+    'Choose Ask Sous Chef from a recipe’s menu to start with that recipe, the scale you’re viewing and, in Cook mode, your current step. Press and hold a recipe in your library and choose Ask Sous Chef to start at 1× with no step. It needs a saved Gemini key and Show Sous Chef turned on. Both are in Settings > Smart features > Sous Chef settings, along with your kitchen notes.',
+    'Each message sends Gemini this recipe, your kitchen notes, the conversation and up to four recent photos, using your key. Make it a recipe sends the recipe and chat text, without attaching photos or kitchen notes separately. Nothing else from your library is sent, and cookdex doesn’t keep the chat.',
+    'Make it a recipe lets you review a new recipe or an update in the editor. Nothing is saved until Save, and an update offers Undo. Leaving the chat keeps it until cookdex closes; New chat clears it.',
+  ]),
+  HelpSection('nutrition', 'Nutrition', [
+    'Recipes can show calories, protein, carbs, fat, fiber and sodium per serving.',
+    'New estimates need a Gemini key and an internet connection. You can enter or change numbers in Edit without either.',
+    '• The label beside Nutrition says where the numbers came from: From site, AI estimate (Gemini and cookdex estimated them from the ingredients) or Entered manually.',
+    '• Estimates use USDA data for matching foods and Gemini estimates for the rest. They are approximate, especially for oil, salt and portion sizes.',
+    '• All listed ingredients count, including optional ones, except “to taste”. Amount ranges use their midpoint.',
+    '• Gemini estimates how much of the brine, cooking water, frying oil or breading stays in the food.',
+    '• Ingredients are treated as raw unless listed as cooked. Drained canned foods and dry rice or pasta use their stated form; prepared foods stay as sold. Cooking steps do not change a listed raw weight into a cooked weight.',
+    '• Known contributions are kept even when another ingredient cannot be estimated. Missing amounts do not automatically count as zero.',
+    '• Per serving stays the same when you scale a recipe. Whole recipe follows the scale. When you change Makes, cookdex updates per serving only if you enter a number.',
+    '• Changing the ingredients marks the numbers as out of date. Edit them yourself or choose Review, Estimate or Re-estimate, depending on where the numbers came from.',
+    '• Estimate nutrition in Smart Import settings controls automatic estimates during import and after you save a Sous Chef recipe. Each uses one extra Gemini request. The switch doesn’t affect Smart Create or estimates you ask for.',
+    '• For recipes you already have, type the numbers in Edit, or tap Estimate. Leave a number blank if you don’t know it.',
+    '• Nutrition syncs and is included in recipe ZIPs, snapshots and phone backups. Older versions skip nutrition in recipe ZIPs and recipe text files. Update all your devices to sync.',
+    '• Reading and editing saved nutrition work offline. A dash means a value isn’t available; 0 means zero. If Makes is a yield like “1 loaf”, add Servings for nutrition in Edit to see per-serving numbers.',
   ]),
   HelpSection('shopping', 'Shopping list', [
     'In a recipe, choose Add to shopping list under its ingredients, or Add to list in its menu, then pick what you need.',
@@ -234,7 +312,7 @@ const helpSections = <HelpSection>[
   HelpSection('sharing', 'Sharing recipes', [
     'When you share a recipe from its menu:',
     '• Use Recipe file to send a cookdex recipe that someone can import.',
-    '• Plain text gives you a readable recipe to send in a message or paste anywhere.',
+    '• Plain text gives you a readable recipe to send in a message or paste anywhere. It can include a line of nutrition information.',
     'To share several at once, long-press a recipe, choose Select, pick the others, then choose Share.',
     'Plain text uses the recipe’s saved amounts, even if you changed the multiplier while cooking. Tags, favorites, photos and cook history aren’t included. Use Recipe file to keep the recipe’s saved details for another cookdex user.',
     'To add a cookdex recipe file someone sent you, choose Open .txt file on Smart Import’s Text tab, or paste the file’s contents there. No AI is needed for recipe files. If the file has several recipes, you’ll get a checklist, and recipes you already have start unchecked. A recipe sent as plain text can be pasted into Smart Import’s Text tab like any other recipe.',
@@ -260,6 +338,7 @@ const helpSections = <HelpSection>[
     '• Snapshots: while cookdex is open, it saves a copy once a day when something has changed, keeping about a week of daily copies and a month of weekly ones. Find them in Settings > Backup & restore > Snapshots. Restoring a snapshot adds missing recipes and can update a recipe if the copy in the snapshot is newer. It never deletes a recipe. Snapshots stay with this device’s cookdex data.',
     '• Readable cookbook: Save readable cookbook makes a copy you can read outside cookdex.',
     '• Android backup: on Android 9 or later, with backup on and a screen lock set, your Google account can keep an encrypted copy of your recipes, shopping list, Staples, aisles and everyday settings. Your Gemini key, pairings, drafts and snapshots are left out.',
+    '• An older version of cookdex may not restore an Android backup made by a newer one. It may also drop newer details, like nutrition, from recipe files it opens and exports again.',
     'Moving to a new phone:',
     '1. On your old phone, download a recipe ZIP and keep it somewhere you can reach.',
     '2. After Android setup, install cookdex from GitHub. Android’s standard transfer skips apps installed outside Google Play.',
@@ -284,9 +363,7 @@ const helpSections = <HelpSection>[
   ]),
   dataHelp,
   HelpSection('limits', 'Coming later', [
-    '• Nutrition info',
     '• Section headings for steps',
-    '• Timers in Cook mode',
     '• Syncing in the background on Android. For now, keep cookdex on screen while it syncs.',
   ]),
   HelpSection(
